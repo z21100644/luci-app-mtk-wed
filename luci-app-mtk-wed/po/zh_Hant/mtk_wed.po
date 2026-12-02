@@ -488,9 +488,8 @@ msgstr "即時 fw4 規則"
 msgid "Live · 5s"
 msgstr "即時更新 · 5s"
 
-#, c-format
-msgid "Load %s"
-msgstr "負載 %s"
+msgid "Load"
+msgstr "負載"
 
 msgid "Loading…"
 msgstr "載入中…"

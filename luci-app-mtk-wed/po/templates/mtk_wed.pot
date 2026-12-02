@@ -487,8 +487,7 @@ msgstr ""
 msgid "Live · 5s"
 msgstr ""
 
-#, c-format
-msgid "Load %s"
+msgid "Load"
 msgstr ""
 
 msgid "Loading…"

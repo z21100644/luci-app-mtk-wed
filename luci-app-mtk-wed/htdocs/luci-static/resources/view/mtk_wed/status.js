@@ -2511,26 +2511,64 @@ return view.extend({
 			var ppeStale = !ppeAbsent && !!st.ppeFailed && ppeKnown && ppes.length > 0;
 			var ppeArcTone = (ppeStale || foSt.mismatch || hwActive === false) ? 'warn' : 'ppe';
 
-			var ppeFooterKids = ppes.length ? ppes.map(function(e) {
+			/* One footer grammar for all four tiles: label · bar (or trend) ·
+			 * value rows that start right under the gauge, then a one-line
+			 * caption pinned to the bottom edge. */
+			function statRow(o) {
+				var mid = o.mid;
+				if (!mid) {
+					var fill = aui.barFill('mtkw-cap-fill', o.pct);
+					if (o.tone) fill.setAttribute('data-tone', o.tone);
+					mid = E('div', { 'class': 'mtkw-cap-bar' }, [ fill ]);
+				}
+				var valAttrs = { 'class': 'mtkw-stat-val' };
+				if (o.valueTone) {
+					valAttrs['class'] += ' mtkw-tone';
+					valAttrs['data-tone'] = o.valueTone;
+				}
+				var kids = [
+					E('span', { 'class': 'mtkw-stat-lbl' }, o.label),
+					mid,
+					E('span', valAttrs, o.value)
+				];
+				if (typeof o.onClick !== 'function') return E('span', { 'class': 'mtkw-stat-row' }, kids);
+				var btn = E('button', {
+					'type': 'button',
+					'class': 'mtkw-stat-row',
+					'data-focus-key': o.focusKey,
+					'title': o.title || null
+				}, kids);
+				btn.addEventListener('click', o.onClick);
+				return btn;
+			}
+
+			function gaugeFooter(rows, emptyNode, caption) {
+				return E('div', { 'class': 'mtkw-gauge-footer' }, [
+					(rows && rows.length) ? E('div', { 'class': 'mtkw-stat-list' }, rows) : emptyNode,
+					caption ? E('div', { 'class': 'mtkw-mono mtkw-gauge-cap', 'title': caption }, caption) : null
+				]);
+			}
+
+			var ppeV4 = 0, ppeV6 = 0, ppeHasProto = false;
+			var ppeRows = ppes.map(function(e) {
 				var eBound = Number(e.bound) || 0;
 				var eTotal = Number(e.total) || 0;
-				var p = eTotal > 0 ? Math.round((eBound / eTotal) * 100) : 0;
-				var eCntTxt = (eTotal >= 10000 || eBound >= 10000) ? (aui.fmtK(eBound) + '/' + aui.fmtK(eTotal)) : (eBound + '/' + eTotal);
-				var rowBtn = E('button', {
-					'type': 'button',
-					'class': 'mtkw-ppe-row-btn',
-					'data-focus-key': 'ppe-row:' + e.id,
-					'title': _('Filter %s flows').format('PPE' + e.id)
-				}, [
-					E('span', { 'class': 'mtkw-ppe-row-lbl' }, 'PPE' + e.id),
-					E('div', { 'class': 'mtkw-cap-bar' }, [ aui.barFill('mtkw-cap-fill', p) ]),
-					E('span', { 'class': 'mtkw-ppe-row-cnt' }, eCntTxt)
-				]);
-				rowBtn.addEventListener('click', function() { setFlowPpeAndJump(String(e.id), false); });
-				return rowBtn;
-			}) : [
-				aui.pill(ppeAbsent ? _('PPE debugfs not found') : (st.ppeFailed ? _('Unknown') : _('Loading…')), '')
-			];
+				if (typeof e.ipv4 === 'number' || typeof e.ipv6 === 'number') ppeHasProto = true;
+				ppeV4 += Number(e.ipv4) || 0;
+				ppeV6 += Number(e.ipv6) || 0;
+				return statRow({
+					label: 'PPE' + e.id,
+					pct: eTotal > 0 ? Math.round((eBound / eTotal) * 100) : 0,
+					tone: ppeArcTone,
+					value: (eTotal >= 10000 || eBound >= 10000) ? (aui.fmtK(eBound) + '/' + aui.fmtK(eTotal)) : (eBound + '/' + eTotal),
+					focusKey: 'ppe-row:' + e.id,
+					title: _('Filter %s flows').format('PPE' + e.id),
+					onClick: function() { setFlowPpeAndJump(String(e.id), false); }
+				});
+			});
+			var ppeFooter = gaugeFooter(ppeRows,
+				aui.pill(ppeAbsent ? _('PPE debugfs not found') : (st.ppeFailed ? _('Unknown') : _('Loading…')), ''),
+				ppeHasProto ? ('IPv4 ' + fmtCount(ppeV4) + ' · IPv6 ' + fmtCount(ppeV6)) : '');
 
 			var ppeTopPill = ppeStale
 				? (foSt.mismatch
@@ -2573,7 +2611,7 @@ return view.extend({
 						ariaLabel: _('PPE Bind Rate') + ' ' + ((!ppeAbsent && ppeKnown) ? (bindPct.toFixed(1) + '%' + (ppeStale ? ' (' + _('Stale') + ')' : '')) : '')
 					})
 				]),
-				E('div', { 'class': 'mtkw-gauge-footer' }, ppeFooterKids)
+				ppeFooter
 			]);
 
 			/* 2. WED Wireless Acceleration */
@@ -2581,19 +2619,28 @@ return view.extend({
 			var wedVer = weds.length && weds[0].version != null ? 'v' + weds[0].version : '';
 			var ws = app.statusKnown ? wedState(st) : { kind: '', code: 'unknown', text: _('Unknown') };
 
-			var wedChips = weds.length ? E('div', { 'class': 'mtkw-chip-row' }, weds.map(function(w) {
-				var tone = !w.attached ? '' : w.rx === true ? 'wed' : 'warn';
-				var lbl = 'WED' + w.id + ' ' + (!w.attached ? _('Not attached') : w.rx === true ? _('TX + RX') : w.rx === false ? _('TX only') : _('TX, RX unknown'));
-				return aui.badge(lbl, tone, {
+			/* The bar reads as offload coverage: TX + RX full, TX only half. */
+			var wedRows = weds.map(function(w) {
+				var full = w.attached && w.rx === true;
+				return statRow({
+					label: 'WED' + w.id,
+					pct: !w.attached ? 0 : full ? 100 : 50,
+					tone: full ? 'wed' : 'warn',
+					value: !w.attached ? _('Not attached') : full ? _('TX + RX') : w.rx === false ? _('TX only') : _('TX, RX unknown'),
+					valueTone: !w.attached ? '' : full ? 'wed' : 'warn',
+					focusKey: 'wed-row:' + w.id,
 					onClick: function() { handleSelectNode('wed', w.id); }
 				});
-			})) : aui.pill(Array.isArray(st.wed) ? _('No WED instances found') : _('Unknown'), '');
+			});
+			var wedFooter = gaugeFooter(wedRows,
+				aui.pill(Array.isArray(st.wed) ? _('No WED instances found') : _('Unknown'), ''),
+				weds.length ? ('WO ' + woFirmware(wedFwSource(weds[0], st))) : '');
 
 			var c2 = E('div', { 'class': 'mtkw-gauge-card', 'data-tone': ws.code === 'reboot_required' ? 'warn' : 'wed' }, [
 				E('div', { 'class': 'mtkw-gauge-top' }, [
 					E('div', {}, [
 						E('div', { 'class': 'mtkw-gauge-title' }, _('Wi-Fi Acceleration (WED)')),
-						E('div', { 'class': 'mtkw-gauge-sub mtkw-mono' },
+						E('div', { 'class': 'mtkw-gauge-sub' },
 							((st.wed_param && st.wed_param.module) || '—') + (wedVer ? ' · WED ' + wedVer : ''))
 					]),
 					aui.pill(ws.text, ws.kind === 'ok' ? 'wed' : ws.kind)
@@ -2608,11 +2655,7 @@ return view.extend({
 						ariaLabel: _('Wi-Fi Acceleration (WED)') + ' ' + wedAttached + '/' + weds.length
 					})
 				]),
-				E('div', { 'class': 'mtkw-gauge-footer' }, [
-					wedChips,
-					weds.length ? E('div', { 'class': 'mtkw-mono mtkw-gauge-wo' },
-						'WO ' + woFirmware(wedFwSource(weds[0], st))) : null
-				])
+				wedFooter
 			]);
 
 			/* 3. CPU Dual-Ring Thermal & Clock Headroom */
@@ -2620,41 +2663,49 @@ return view.extend({
 			var tg = tempGrade(tempC);
 			var tempPct = tempC !== null ? ((tempC - 25) / 75) * 100 : 0;
 			var freqPct = (cpu.cpufreq !== false && cpu.hw_max_freq > 0) ? ((cpu.cur_freq || 0) / cpu.hw_max_freq) * 100 : 0;
-			var freqVals = app.cpuHistory.map(function(pt) { return pt.freq; });
-			var sparkSvg = aui.sparklineSvg(freqVals, cpu.hw_max_freq || cpu.max_freq || 1800000, {
-				minVal: cpu.min_freq || 400000,
-				disabled: cpu.cpufreq === false,
-				gradId: 'mtkw-sp-cpu'
-			});
-
 			var coreSum = summarizeCoreSamples(app.coreSamples);
-			var cpuSubMeta;
-			var cpuSubAlert = false;
-			if (coreSum && !coreSum.pending) {
-				cpuSubMeta = _('Load %s').format(Math.round(coreSum.avgUsage) + '%') + ' · ' +
-					(cpu.cpufreq === false ? _('Fixed clock') : Math.round((cpu.max_freq || cpu.hw_max_freq || 0) / 1000) + 'M');
-				cpuSubAlert = coreSum.avgUsage >= 60 || coreSum.avgSirq >= 25;
-			} else if (cpu.cpufreq === false) {
-				cpuSubMeta = _('No cpufreq OPP');
-			} else {
-				cpuSubMeta = _('Max %s').format(aui.fmtFreq(cpu.max_freq || cpu.hw_max_freq));
+			var coreReady = !!(coreSum && !coreSum.pending);
+			var loadPct = coreReady ? Math.round(coreSum.avgUsage) : 0;
+			var sirqPct = coreReady ? Math.round(coreSum.avgSirq) : 0;
+			var loadTone = loadPct >= 85 ? 'err' : loadPct >= 60 ? 'warn' : 'ppe';
+			var sirqTone = sirqPct >= 40 ? 'err' : sirqPct >= 25 ? 'warn' : 'wed';
+
+			var cpuRows = [
+				statRow({
+					label: _('Load'), pct: loadPct, tone: loadTone,
+					value: coreReady ? (loadPct + '%') : '—',
+					valueTone: loadTone === 'ppe' ? '' : loadTone
+				}),
+				statRow({
+					label: 'SoftIRQ', pct: sirqPct, tone: sirqTone,
+					value: coreReady ? (sirqPct + '%') : '—',
+					valueTone: sirqTone === 'wed' ? '' : sirqTone
+				})
+			];
+			if (cpu.cpufreq !== false) {
+				cpuRows.push(statRow({
+					label: 'MHz',
+					mid: aui.sparklineSvg(app.cpuHistory.map(function(pt) { return pt.freq; }), cpu.hw_max_freq || cpu.max_freq || 1800000, {
+						minVal: cpu.min_freq || 400000,
+						gradId: 'mtkw-sp-cpu',
+						stretch: true
+					}),
+					value: cpu.cur_freq > 0 ? String(Math.round(cpu.cur_freq / 1000)) : '—'
+				}));
 			}
 
-			var cpuFootBtn = E('button', {
+			/* One control for the whole readout: it opens the CPU card. */
+			var cpuJump = E('button', {
 				'type': 'button',
-				'class': 'mtkw-cpu-foot-btn',
+				'class': 'mtkw-stat-group',
+				'data-focus-key': 'gauge-cpu',
 				'title': _('CPU Frequency & Utilization')
-			}, [
-				E('div', { 'class': 'mtkw-cpu-foot-stack' }, [
-					E('span', { 'class': 'mtkw-mono mtkw-cpu-foot-gov' },
-						cpu.cpufreq === false ? _('Fixed clock') : (cpu.governor ? governorLabel(cpu.governor) : '—')),
-					E('span', {
-						'class': 'mtkw-mono mtkw-cpu-foot-sub' + (cpuSubAlert ? ' is-alert' : '')
-					}, cpuSubMeta)
-				]),
-				sparkSvg
-			]);
-			cpuFootBtn.addEventListener('click', function() { navigateTo('offload', 'mtkw-sec-cpu', 'cpu'); });
+			}, cpuRows);
+			cpuJump.addEventListener('click', function() { navigateTo('offload', 'mtkw-sec-cpu', 'cpu'); });
+
+			var cpuFooter = gaugeFooter([ cpuJump ], null, cpu.cpufreq === false
+				? (_('Fixed clock') + ' · ' + _('No cpufreq OPP'))
+				: ((cpu.governor ? governorLabel(cpu.governor) : '—') + ' · ' + _('Max %s').format(aui.fmtFreq(cpu.max_freq || cpu.hw_max_freq))));
 
 			var c3 = E('div', { 'class': 'mtkw-gauge-card', 'data-tone': tg.tone || 'wed' }, [
 				E('div', { 'class': 'mtkw-gauge-top' }, [
@@ -2675,7 +2726,7 @@ return view.extend({
 						ariaLabel: _('CPU Temperature') + ' ' + (tempC !== null ? tempC.toFixed(1) + ' °C' : 'N/A')
 					})
 				]),
-				E('div', { 'class': 'mtkw-gauge-footer' }, [ cpuFootBtn ])
+				cpuFooter
 			]);
 
 			/* 4. Wi-Fi Airtime Efficiency (Active Bands Only + Honest No-PHY/No-AP vs iw_missing) */
@@ -2716,14 +2767,26 @@ return view.extend({
 				? (noWifiHw ? _('No Wi-Fi hardware') : noAp ? _('No active AP') : (iwMissing || wifiErr) ? _('Wi-Fi stats unavailable') : _('No active bands'))
 				: (hasAvgAir ? _('%d band links').format(sumLinks) : _('No clients'));
 
-			var wifiFootNode = bands.length
-				? E('div', { 'class': 'mtkw-chip-row' }, bands.map(function(b) {
-					var bm = aui.BANDS[b.band] || { name: 'B' + b.band, tone: 'primary' };
-					return aui.badge(bm.name + ' ' + (hasValidEff(b) ? (b.airtime_efficiency + '%') : '—'), bm.tone, {
-						onClick: function() { handleSelectNode('wifi', b.band); }
-					});
-				}))
-				: aui.pill(iwMissing ? _('Install iw') : noAp ? _('No active AP') : noWifiHw ? _('Wired offload only') : _('Unavailable'), '');
+			var wifiTx = 0, wifiHasTx = false;
+			var wifiRows = bands.map(function(b) {
+				var bm = aui.BANDS[b.band] || { name: 'B' + b.band, tone: 'primary' };
+				var eff = hasValidEff(b);
+				if (typeof b.tx_mbps === 'number' && isFinite(b.tx_mbps)) {
+					wifiHasTx = true;
+					wifiTx += b.tx_mbps;
+				}
+				return statRow({
+					label: bm.name,
+					pct: eff ? b.airtime_efficiency : 0,
+					tone: bm.tone,
+					value: eff ? (b.airtime_efficiency + '%') : '—',
+					focusKey: 'wifi-row:' + b.band,
+					onClick: function() { handleSelectNode('wifi', b.band); }
+				});
+			});
+			var wifiFooter = gaugeFooter(wifiRows,
+				aui.pill(iwMissing ? _('Install iw') : noAp ? _('No active AP') : noWifiHw ? _('Wired offload only') : _('Unavailable'), ''),
+				wifiHasTx ? ('TX ' + aui.fmtMbps(wifiTx) + ' Mbps') : '');
 
 			var c4 = E('div', { 'class': 'mtkw-gauge-card', 'data-tone': airTone }, [
 				E('div', { 'class': 'mtkw-gauge-top' }, [
@@ -2744,7 +2807,7 @@ return view.extend({
 						ariaLabel: _('Wi-Fi Airtime Efficiency') + ' ' + (hasAvgAir ? (avgAir + '%') : '—')
 					})
 				]),
-				E('div', { 'class': 'mtkw-gauge-footer' }, [ wifiFootNode ])
+				wifiFooter
 			]);
 
 			return E('section', {

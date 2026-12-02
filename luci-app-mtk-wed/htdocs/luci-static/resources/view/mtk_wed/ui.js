@@ -795,7 +795,7 @@ function arcGauge(opts) {
 
 function dualRingGauge(opts) {
 	opts = opts || {};
-	var cx = 92, cy = 76, rOut = 69, swOut = 10.5, rIn = 54, swIn = 4.5;
+	var cx = 92, cy = 76, rOut = 68, swOut = 10.5, rIn = 53, swIn = 4.5;
 	var startDeg = 150, sweepDeg = 240;
 	var outRatio = clampPct(opts.tempPct) / 100;
 	var inRatio = clampPct(opts.freqPct) / 100;
@@ -871,9 +871,15 @@ function sparklineSvg(values, maxVal, opts) {
 	var h = opts.height || 26;
 	var minV = opts.minVal !== undefined ? Number(opts.minVal) : 0;
 	var maxV = Math.max(Number(maxVal) || 1, minV + 1);
+	var svgAttrs = { width: w, height: h, viewBox: '0 0 120 26', 'aria-hidden': 'true' };
+	/* Stretch mode fills its container; the stylesheet keeps strokes unscaled. */
+	if (opts.stretch) {
+		svgAttrs.className = 'mtkw-spark is-stretch';
+		svgAttrs.preserveAspectRatio = 'none';
+	}
 
 	if (opts.disabled || arr.length < 2) {
-		return svgEl('svg', { width: w, height: h, viewBox: '0 0 120 26', 'aria-hidden': 'true' }, [
+		return svgEl('svg', svgAttrs, [
 			svgEl('line', { x1: 4, y1: 13, x2: 116, y2: 13, stroke: 'var(--mtkw-border-strong)', 'stroke-dasharray': '3 3' })
 		]);
 	}
@@ -886,7 +892,7 @@ function sparklineSvg(values, maxVal, opts) {
 		return sx.toFixed(1) + ',' + sy.toFixed(1);
 	});
 
-	return svgEl('svg', { width: w, height: h, viewBox: '0 0 120 26', 'aria-hidden': 'true' }, [
+	return svgEl('svg', svgAttrs, [
 		svgEl('defs', null, [
 			svgEl('linearGradient', { id: gradId, x1: '0', y1: '0', x2: '0', y2: '1' }, [
 				svgEl('stop', { offset: '0%', 'stop-color': 'var(--mtkw-ppe-start)', 'stop-opacity': '0.32' }),

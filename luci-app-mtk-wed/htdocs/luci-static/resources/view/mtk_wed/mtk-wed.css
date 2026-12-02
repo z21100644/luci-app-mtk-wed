@@ -488,30 +488,54 @@
 /* ── Card 2: 4-Up Lush Smooth-Gradient Arc & Dual-Ring Gauges ────────────── */
 .mtkw-page .mtkw-gauge-grid,
 .mtkw-page section.mtkw-gauge-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin: 0 0 13px; padding: 0; border: 0; background: transparent; box-shadow: none; }
-.mtkw-page .mtkw-gauge-card { background: var(--mtkw-surface); border: 1px solid var(--mtkw-border); border-radius: var(--mtkw-r-card); box-shadow: var(--mtkw-shadow-card); padding: 13px 15px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; transition: box-shadow .16s ease, transform .14s ease; }
+.mtkw-page .mtkw-gauge-card { background: var(--mtkw-surface); border: 1px solid var(--mtkw-border); border-radius: var(--mtkw-r-card); box-shadow: var(--mtkw-shadow-card); padding: 13px 15px 12px; display: flex; flex-direction: column; justify-content: flex-start; gap: 8px; min-width: 0; transition: box-shadow .16s ease, transform .14s ease; }
 .mtkw-page .mtkw-gauge-card:hover { box-shadow: var(--mtkw-shadow-hover); }
-.mtkw-page .mtkw-gauge-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.mtkw-page .mtkw-gauge-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-height: 2.7em; }
+.mtkw-page .mtkw-gauge-top > div:first-child { min-width: 0; }
 .mtkw-page .mtkw-gauge-title { font-size: .93em; font-weight: 700; color: var(--mtkw-text); line-height: 1.25; }
 .mtkw-page .mtkw-gauge-sub { font-size: .77em; color: var(--mtkw-text-muted); margin-top: 2px; }
-.mtkw-page .mtkw-gauge-svg-wrap { display: flex; align-items: center; justify-content: center; margin: 2px 0; }
+.mtkw-page .mtkw-gauge-svg-wrap { display: flex; align-items: center; justify-content: center; margin: 0; }
 .mtkw-page .mtkw-gauge-svg { width: 168px; height: 114px; max-width: 100%; display: block; overflow: visible; }
 .mtkw-page .mtkw-arc-glow { filter: var(--mtkw-arc-filter); }
-.mtkw-page .mtkw-gauge-footer { display: flex; flex-direction: column; gap: 5px; min-height: 58px; justify-content: flex-end; }
-.mtkw-page .mtkw-gauge-wo { font-size: 10.5px; color: var(--mtkw-text-muted); }
-.mtkw-page .mtkw-ppe-row-btn { appearance: none; border: 0; background: transparent; padding: 2px 4px; border-radius: 6px; cursor: pointer; display: grid; grid-template-columns: minmax(2.8em, auto) minmax(24px, 1fr) minmax(4.2em, max-content); align-items: center; gap: 7px; font-family: var(--mtkw-font-mono); font-size: 10.5px; color: var(--mtkw-text-sec); width: 100%; transition: background-color .12s ease; }
-.mtkw-page .mtkw-ppe-row-btn > span { white-space: nowrap; }
-.mtkw-page .mtkw-ppe-row-btn:hover { background: var(--mtkw-surface-hover); }
-.mtkw-page .mtkw-ppe-row-lbl { font-weight: 700; text-align: left; }
-.mtkw-page .mtkw-ppe-row-cnt { text-align: right; color: var(--mtkw-text-muted); }
+.mtkw-page .mtkw-gauge-footer { display: flex; flex-direction: column; justify-content: flex-start; gap: 7px; flex: 1 1 auto; min-height: 58px; padding-top: 9px; border-top: 1px solid var(--mtkw-border); }
+.mtkw-page .mtkw-gauge-footer > .mtkw-pill { align-self: flex-start; }
+.mtkw-page .mtkw-gauge-cap { margin-top: auto; padding: 0 4px; font-size: 10.5px; color: var(--mtkw-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Stat rows: label · bar (or trend) · value. With subgrid the three columns
+ * are shared by every row of a tile; without it each row sizes its own. */
+.mtkw-page .mtkw-stat-list { display: grid; grid-template-columns: max-content minmax(24px, 1fr) max-content; column-gap: 8px; row-gap: 1px; }
+.mtkw-page .mtkw-stat-group,
+.mtkw-page .mtkw-stat-row { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(3em, max-content) minmax(24px, 1fr) minmax(3.4em, max-content); column-gap: 8px; align-items: center; min-width: 0; }
+.mtkw-page .mtkw-stat-row { padding: 3px 4px; min-height: 21px; border-radius: 6px; font-family: var(--mtkw-font-mono); font-size: 10.5px; line-height: 1.3; color: var(--mtkw-text-sec); text-align: left; }
+.mtkw-page .mtkw-stat-group { row-gap: 1px; border-radius: 8px; }
+.mtkw-page button.mtkw-stat-group,
+.mtkw-page button.mtkw-stat-row { appearance: none; border: 0; background: transparent; cursor: pointer; transition: background-color .12s ease; }
+.mtkw-page button.mtkw-stat-group { padding: 0; color: inherit; font: inherit; }
+.mtkw-page button.mtkw-stat-group:hover,
+.mtkw-page button.mtkw-stat-row:hover { background: var(--mtkw-surface-hover); }
+.mtkw-page .mtkw-stat-lbl { font-weight: 700; white-space: nowrap; color: var(--mtkw-text-sec); }
+.mtkw-page .mtkw-stat-val { text-align: right; white-space: nowrap; color: var(--mtkw-text-muted); }
+.mtkw-page .mtkw-stat-val.mtkw-tone[data-tone] { font-weight: 700; }
+.mtkw-page .mtkw-spark.is-stretch { display: block; width: 100%; height: 15px; }
+.mtkw-page .mtkw-spark.is-stretch path,
+.mtkw-page .mtkw-spark.is-stretch line { vector-effect: non-scaling-stroke; }
+@supports (grid-template-columns: subgrid) {
+	.mtkw-page .mtkw-stat-group,
+	.mtkw-page .mtkw-stat-row { grid-template-columns: subgrid; }
+	/* Header, gauge and footer rows line up across the tiles even when one
+	 * header wraps (e.g. two status pills). */
+	.mtkw-page .mtkw-gauge-card { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; grid-row: span 3; row-gap: 8px; }
+}
 .mtkw-page .mtkw-cap-bar { height: 6px; border-radius: var(--mtkw-r-pill); background: var(--mtkw-track); overflow: hidden; }
 .mtkw-page .mtkw-cap-fill { height: 100%; border-radius: var(--mtkw-r-pill); background: linear-gradient(90deg, var(--mtkw-ppe-start), var(--mtkw-ppe-end)); }
+.mtkw-page .mtkw-cap-fill[data-tone="wed"],
+.mtkw-page .mtkw-cap-fill[data-tone="ok"] { background: linear-gradient(90deg, var(--mtkw-wed-start), var(--mtkw-wed-end)); }
+.mtkw-page .mtkw-cap-fill[data-tone="warn"] { background: linear-gradient(90deg, var(--mtkw-warn-start), var(--mtkw-warn-end)); }
+.mtkw-page .mtkw-cap-fill[data-tone="err"] { background: linear-gradient(90deg, var(--mtkw-err-start), var(--mtkw-err-end)); }
+.mtkw-page .mtkw-cap-fill[data-tone="b24"] { background: var(--mtkw-band-24); }
+.mtkw-page .mtkw-cap-fill[data-tone="b5"] { background: var(--mtkw-band-5); }
+.mtkw-page .mtkw-cap-fill[data-tone="b6"] { background: var(--mtkw-band-6); }
 .mtkw-page .mtkw-chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
-.mtkw-page .mtkw-cpu-foot-btn { appearance: none; border: 1px solid var(--mtkw-border); background: var(--mtkw-surface-2); border-radius: var(--mtkw-r-node); padding: 6px 9px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; color: var(--mtkw-text); transition: background-color .13s ease, border-color .13s ease; }
-.mtkw-page .mtkw-cpu-foot-btn:hover { background: var(--mtkw-surface-hover); border-color: var(--mtkw-primary); }
-.mtkw-page .mtkw-cpu-foot-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
-.mtkw-page .mtkw-cpu-foot-gov { font-size: 11px; font-weight: 700; color: var(--mtkw-primary); }
-.mtkw-page .mtkw-cpu-foot-sub { font-size: 10px; color: var(--mtkw-text-muted); font-weight: 500; }
-.mtkw-page .mtkw-cpu-foot-sub.is-alert { color: var(--mtkw-err); font-weight: 680; }
 
 /* ── Card 3: Spatial Interactive 5-Col Datapath Topology + Controls ──────── */
 .mtkw-page .mtkw-topo-stage { background-color: var(--mtkw-stage-bg); background-image: var(--mtkw-stage-glow); border: 1px solid var(--mtkw-border); border-radius: var(--mtkw-r-panel); padding: 12px 14px; overflow: hidden; }
