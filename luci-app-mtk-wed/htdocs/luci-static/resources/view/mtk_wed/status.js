@@ -3059,13 +3059,6 @@ return view.extend({
 				badges.push(aui.pill(_('Clear highlight'), 'primary', { icon: 'close', iconSize: 11, onClick: clearTopoSelection }));
 			}
 
-			var legend = E('div', { 'class': 'mtkw-fp-legend' }, [
-				E('span', { 'class': 'mtkw-fp-leg-item' }, [ E('span', { 'class': 'mtkw-dot', 'data-tone': 'ppe' }), 'PPE' ]),
-				E('span', { 'class': 'mtkw-fp-leg-item' }, [ E('span', { 'class': 'mtkw-dot', 'data-tone': 'wed' }), 'WED' ]),
-				E('span', { 'class': 'mtkw-fp-leg-item' }, [ E('span', { 'class': 'mtkw-dot', 'data-tone': 'err' }), _('Error') ]),
-				E('span', { 'class': 'mtkw-fp-leg-item' }, [ E('span', { 'class': 'mtkw-dot' }), _('Bypass / Down') ])
-			]);
-
 			if (app.statusKnown && Array.isArray(st.ppe) && !ppes.length && !weds.length) {
 				return makeSpatialCard({
 					id: 'mtkw-sec-datapath',
@@ -3099,19 +3092,21 @@ return view.extend({
 				var spd = portSpeedBadge(p);
 				var errCnt = portFaultCount(p);
 				var isUp = p.carrier === 1;
-				var tag = speedTag(p.max_mbps || p.speed_mbps);
 				var rate = app.portRates[p.netdev] || { rx_mbps: 0, tx_mbps: 0 };
 				var sumM = (rate.rx_mbps || 0) + (rate.tx_mbps || 0);
-				var titleTxt = (tag ? tag + ' ' : '') + (p.role === 'wan' ? 'WAN' : 'LAN');
 				var linkTag = speedTag(p.speed_mbps);
-				var kindLbl = p.kind === 'gsw' ? _('Switch') : _('Direct');
-				var subL = isUp ? (linkTag ? (linkTag + ' · ' + kindLbl) : kindLbl) : _('Link down');
-				var subR = errCnt > 0 ? ('!' + fmtCount(errCnt))
-					: isUp ? (sumM >= 1000 ? (sumM / 1000).toFixed(2) + 'G' : Math.round(sumM) + 'M') : '—';
+				/* One line: netdev, role and negotiated speed, then live RX + TX
+				 * throughput with its unit so it cannot be read as a link speed. */
+				var subL = (p.role === 'wan' ? 'WAN' : 'LAN') + ' · ' + (isUp ? (linkTag || _('Link up')) : _('Link down'));
+				var subR = errCnt > 0 ? _('%d err').format(errCnt)
+					: !isUp ? ''
+						: sumM >= 1000 ? (sumM / 1000).toFixed(2) + ' Gbps'
+							: sumM >= 10 ? Math.round(sumM) + ' Mbps'
+								: sumM.toFixed(1) + ' Mbps';
 				return Object.assign({}, p, {
 					faults: errCnt,
 					media: portMedia(p),
-					title: titleTxt,
+					title: p.netdev,
 					subLeft: subL,
 					subRight: subR,
 					mobileTitle: portName(p),
@@ -3192,6 +3187,7 @@ return view.extend({
 				var mappedWed = wedMapTopo.bandToWed[b.band];
 				return Object.assign({}, b, {
 					wedId: (mappedWed === undefined || mappedWed === null) ? null : mappedWed,
+					estimated: !!wedMapTopo.estimated,
 					label: info.full,
 					linksText: _('%d links').format(b.stations || 0),
 					airtimeText: _('Airtime') + ' ' + effTxt,
@@ -3217,6 +3213,20 @@ return view.extend({
 					: topoNoAp ? _('Wired offload only')
 						: wf.error ? _(wf.error) : _('Wired offload only');
 
+			var topoEstimated = !!wedMapTopo.estimated && topoBands.some(function(b) {
+				return b.wedId !== null && weds.some(function(w) { return w.attached && String(w.id) === String(b.wedId); });
+			});
+			var legend = E('div', { 'class': 'mtkw-fp-legend' }, [
+				E('span', { 'class': 'mtkw-fp-leg-item' }, [ E('span', { 'class': 'mtkw-dot', 'data-tone': 'ppe' }), 'Ethernet · PPE' ]),
+				E('span', { 'class': 'mtkw-fp-leg-item' }, [ E('span', { 'class': 'mtkw-dot', 'data-tone': 'wed' }), 'WED · Wi-Fi' ]),
+				E('span', { 'class': 'mtkw-fp-leg-item' }, [ E('span', { 'class': 'mtkw-dot', 'data-tone': 'err' }), _('Error') ]),
+				E('span', { 'class': 'mtkw-fp-leg-item' }, [ E('span', { 'class': 'mtkw-dot' }), _('Bypass / Down') ]),
+				topoEstimated ? E('span', {
+					'class': 'mtkw-fp-leg-item',
+					'title': _('Band-to-WED pairing is estimated on multi-WED hardware.')
+				}, [ E('span', { 'class': 'mtkw-leg-line is-est' }), _('Estimated') ]) : null
+			]);
+
 			var topoFolded = isFolded('datapath');
 			var topoStage = topoFolded ? null : aui.topologySvg({
 				ports: topoPorts,
@@ -3241,7 +3251,8 @@ return view.extend({
 					mColPpe: '03 ' + _('PPE Engines'),
 					mColWedWifi: '04 WED & 05 Wi-Fi',
 					emptyWifiTitle: topoEmptyWifiTitle,
-					emptyWifiSub: topoEmptyWifiSub
+					emptyWifiSub: topoEmptyWifiSub,
+					estimatedHint: _('Band-to-WED pairing is estimated on multi-WED hardware.')
 				},
 				onSelectNode: function(kind, id) { handleSelectNode(kind, id); }
 			});

@@ -982,6 +982,53 @@ describe('3. WED <-> Wi-Fi band symmetry & unmapped topology edges', () => {
 		assert.ok(drawer.textContent.includes('Estimated'));
 		assert.ok(drawer.textContent.includes('Band-to-WED pairing is estimated on multi-WED hardware.'));
 	});
+	it('routes switch ports and the offload bus as trees and draws estimated band links without traffic', (t) => {
+		const env = createEnv({});
+		t.after(() => env.cleanup());
+		const port = (netdev, gdm, carrier) => ({ netdev, gdm, kind: gdm === 0 ? 'gsw' : 'gdm', carrier, speed_mbps: 1000 });
+		const topo = env.aui.topologySvg({
+			ports: [port('eth1', 1, 1), port('lan1', 0, 1), port('lan2', 0, 1), port('lan3', 0, 0)],
+			gdmStats: [{ gdm: 1, ppeId: 1 }, { gdm: 0, ppeId: 0 }],
+			ppeList: [{ id: 1, bound: 5, total: 10 }, { id: 0, bound: 5, total: 10 }],
+			wedList: [{ id: 0, attached: true, rx: true }, { id: 1, attached: true, rx: true }, { id: 2, attached: false }],
+			wifiBands: [
+				{ band: 0, wedId: 0, estimated: true, stations: 2 },
+				{ band: 1, wedId: 1, estimated: true, stations: 3 },
+				{ band: 2, wedId: 2, estimated: true, stations: 1 }
+			],
+			hwOffload: true
+		});
+		const paths = kind => topo.querySelectorAll('[data-edge="' + kind + '"]').map(n => n.getAttribute('d'));
+		const origin = d => d.split(' ')[0];
+		const pulses = findAll(topo, n => n.classList.contains('mtkw-topo-pulse')).map(n => n.getAttribute('d'));
+
+		/* A direct port runs level with its GDM; switch ports merge into one trunk */
+		const portPaths = paths('port-gdm');
+		assert.equal(portPaths.length, 4);
+		assert.equal(portPaths.filter(d => !d.includes('Q')).length, 2, 'eth1 and the middle switch port run straight');
+		assert.equal(new Set(portPaths.map(origin)).size, 2, 'three switch ports share one GDM anchor, the direct port has its own');
+
+		/* Every PPE and every WED joins the bus at one point: no level PPE-WED pairs */
+		assert.equal(new Set(paths('ppe-bus').map(origin)).size, 1);
+		assert.equal(new Set(paths('bus-wed').map(origin)).size, 1);
+
+		/* Estimated pairing: dotted, no pulse; an unattached WED stays a bypass link */
+		const bandLinks = topo.querySelectorAll('[data-edge="wed-wifi"]');
+		assert.equal(bandLinks.filter(n => n.classList.contains('is-est')).length, 2);
+		assert.equal(bandLinks.filter(n => n.classList.contains('is-bypass')).length, 1);
+		bandLinks.forEach(n => assert.equal(pulses.includes(n.getAttribute('d')), false, 'estimated links carry no pulse'));
+
+		/* A pairing the kernel does report keeps its solid, pulsing link */
+		const known = env.aui.topologySvg({
+			ports: [], gdmStats: [], ppeList: [],
+			wedList: [{ id: 0, attached: true, rx: true }],
+			wifiBands: [{ band: 1, wedId: 0, estimated: false, stations: 2 }],
+			hwOffload: true
+		});
+		const knownLink = known.querySelector('[data-edge="wed-wifi"]');
+		assert.equal(knownLink.classList.contains('is-est'), false);
+		assert.ok(findAll(known, n => n.classList.contains('mtkw-topo-pulse')).some(n => n.getAttribute('d') === knownLink.getAttribute('d')));
+	});
 });
 
 /* ── 4. Core Frontend Regressions & Strict-CSP / jsmin Hygiene ───────────── */

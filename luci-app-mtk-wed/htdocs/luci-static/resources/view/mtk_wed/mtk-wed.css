@@ -543,17 +543,24 @@
 
 /* ── Card 3: Spatial Interactive 5-Col Datapath Topology + Controls ──────── */
 .mtkw-page .mtkw-topo-stage { background-color: var(--mtkw-stage-bg); background-image: var(--mtkw-stage-glow); border: 1px solid var(--mtkw-border); border-radius: var(--mtkw-r-panel); padding: 12px 14px; overflow: hidden; }
-.mtkw-page .mtkw-topo-svg { width: 100%; height: auto; display: block; user-select: none; }
+.mtkw-page .mtkw-topo-svg-host { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--mtkw-border-strong) transparent; }
+/* The drawing scales with its container: below this width its 10px labels
+ * would drop under ~7.5px, so it scrolls sideways instead. */
+.mtkw-page .mtkw-topo-svg { width: 100%; min-width: 940px; height: auto; display: block; user-select: none; }
 .mtkw-page .mtkw-topo-edge { fill: none; stroke: var(--mtkw-border-strong); stroke-width: 2; transition: opacity .16s ease, stroke-width .16s ease; }
 .mtkw-page .mtkw-topo-edge.is-active { stroke-width: 2.2; }
 .mtkw-page .mtkw-topo-edge.is-err { stroke: var(--mtkw-err); stroke-width: 2.4; }
 .mtkw-page .mtkw-topo-edge.is-bypass { stroke: var(--mtkw-border-strong); stroke-dasharray: 5 5; opacity: .52; stroke-width: 1.75; }
+.mtkw-page .mtkw-topo-edge.is-est { stroke: var(--mtkw-wed); stroke-width: 2.2; stroke-dasharray: .1 5.6; stroke-linecap: round; opacity: .9; }
 .mtkw-page .mtkw-topo-edge.is-hl { stroke-width: 2.8; opacity: 1; }
 .mtkw-page .mtkw-topo-edge.is-dim,
 .mtkw-page .mtkw-topo-pulse.is-dim,
 .mtkw-page .mtkw-topo-node.is-dim { opacity: .22; }
 .mtkw-page .mtkw-topo-pulse { fill: none; stroke: var(--mtkw-ppe-start); stroke-width: 3; stroke-dasharray: 6 26; stroke-linecap: round; opacity: .9; animation: mtkw-flow-bead 1.6s linear infinite; pointer-events: none; }
 .mtkw-page .mtkw-topo-pulse.is-wed { stroke: var(--mtkw-wed-start); }
+.mtkw-page .mtkw-topo-pulse.is-rev { animation-direction: reverse; }
+.mtkw-page .mtkw-leg-line { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--mtkw-text-muted); }
+.mtkw-page .mtkw-leg-line.is-est { border-top: 2.5px dotted var(--mtkw-wed); }
 .mtkw-page .mtkw-topo-node { cursor: pointer; transition: opacity .16s ease; }
 .mtkw-page .mtkw-topo-node rect.mtkw-node-bg { fill: var(--mtkw-surface); stroke: var(--mtkw-border-mid); stroke-width: 1; transition: stroke .14s ease, stroke-width .14s ease, fill .14s ease; }
 .mtkw-page .mtkw-topo-node:hover rect.mtkw-node-bg { stroke: var(--mtkw-primary); stroke-width: 1.5; }
@@ -562,9 +569,14 @@
 .mtkw-page .mtkw-topo-node.is-err rect.mtkw-node-bg { stroke: var(--mtkw-err); stroke-width: 1.6; }
 .mtkw-page .mtkw-coral-halo { animation: mtkw-coral-halo 2.4s ease-in-out infinite; pointer-events: none; }
 .mtkw-page .mtkw-topo-col-lbl { fill: var(--mtkw-text-muted); font-family: var(--mtkw-font-sans); font-size: 10.5px; font-weight: 700; letter-spacing: .04em; }
-.mtkw-page .mtkw-node-title { fill: var(--mtkw-text); font-family: var(--mtkw-font-sans); font-size: 11.5px; font-weight: 700; }
-.mtkw-page .mtkw-node-mono { fill: var(--mtkw-text-muted); font-family: var(--mtkw-font-mono); font-size: 10px; font-variant-numeric: tabular-nums; }
-.mtkw-page .mtkw-node-val { fill: var(--mtkw-ppe); font-family: var(--mtkw-font-mono); font-size: 11px; font-weight: 750; font-variant-numeric: tabular-nums; }
+/* Default fills apply only where the node sets none: an author rule would
+ * otherwise beat the `fill` presentation attribute that carries a tone. */
+.mtkw-page .mtkw-node-title { font-family: var(--mtkw-font-sans); font-size: 11.5px; font-weight: 700; }
+.mtkw-page .mtkw-node-title:not([fill]) { fill: var(--mtkw-text); }
+.mtkw-page .mtkw-node-mono { font-family: var(--mtkw-font-mono); font-size: 10px; font-variant-numeric: tabular-nums; }
+.mtkw-page .mtkw-node-mono:not([fill]) { fill: var(--mtkw-text-muted); }
+.mtkw-page .mtkw-node-val { font-family: var(--mtkw-font-mono); font-size: 11px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.mtkw-page .mtkw-node-val:not([fill]) { fill: var(--mtkw-ppe); }
 .mtkw-page .mtkw-topo-mobile { display: none; }
 .mtkw-page .mtkw-mtopo-title { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; font-size: .84em; }
 .mtkw-page .mtkw-mtopo-sub { font-size: .74em; color: var(--mtkw-text-muted); }
