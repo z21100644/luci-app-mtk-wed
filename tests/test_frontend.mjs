@@ -1015,6 +1015,45 @@ describe('3. WED <-> Wi-Fi band symmetry & unmapped topology edges', () => {
 			assert.ok(rules.some(m => m[1] === ':not([' + prop + '])' && sets(m[2])), '.' + cls + ':not([' + prop + ']) carries the default ' + prop);
 		}
 	});
+
+	it('labels topology port throughput with its unit and spells out the error count', async (t) => {
+		let rxBytes = 0;
+		const env = createEnv({
+			localStorage: { 'luci-app-mtk-wed.view': 'overview' },
+			rpc: {
+				getStatus: () => makeBaseStatus(),
+				getPorts: () => {
+					const pt = makeBasePorts();
+					pt.ports[0].rx_bytes = rxBytes;      /* eth1: up, clean */
+					pt.ports[0].tx_bytes = 0;
+					pt.ports[1].rx_errors = 3;           /* lan1: up, 3 errors */
+					return pt;
+				},
+				getMacStats: () => ({ available: true, macs: [] }),
+				getWifiStats: () => ({ available: false, has_wifi: false }),
+				getPpeEntries: () => ({ available: true, total: 0, bound: 0, unbound: 0, fin: 0, ipv4: 0, ipv6: 0, matched: 0, page: 0, sample_age: 0, ppe: [{ id: 0, bound: 0, total: 0 }], entries: [] })
+			}
+		});
+		t.after(() => env.cleanup());
+		await env.viewObj.load();
+		const page = env.viewObj.render();
+		env.body.appendChild(page);
+		await flushAsync(60);
+		const portNode = id => findAll(page, n => n.classList.contains('mtkw-topo-node') && n.getAttribute('data-topo-kind') === 'port' && n.getAttribute('data-topo-id') === id)[0];
+		const lastText = id => findAll(portNode(id), n => n.tagName === 'TEXT').pop().textContent;
+
+		assert.equal(lastText('lan1'), '3 err');
+		assert.equal(lastText('eth1'), '0 Mbps', 'no rate before the second sample');
+
+		/* 5 s later: 500 MB more -> 800 Mbps; then 2 GB more -> 3.20 Gbps */
+		const statusPoll = env.polls.find(p => p.sec === 5);
+		rxBytes += 500e6; env.advanceTime(5000);
+		await statusPoll.fn(); await flushAsync();
+		assert.equal(lastText('eth1'), '800 Mbps');
+		rxBytes += 2e9; env.advanceTime(5000);
+		await statusPoll.fn(); await flushAsync();
+		assert.equal(lastText('eth1'), '3.20 Gbps');
+	});
 });
 
 /* ── 4. Core Frontend Regressions & Strict-CSP / jsmin Hygiene ───────────── */

@@ -3106,8 +3106,10 @@ return view.extend({
 				var linkTag = speedTag(p.speed_mbps);
 				var kindLbl = p.kind === 'gsw' ? _('Switch') : _('Direct');
 				var subL = isUp ? (linkTag ? (linkTag + ' · ' + kindLbl) : kindLbl) : _('Link down');
-				var subR = errCnt > 0 ? ('!' + fmtCount(errCnt))
-					: isUp ? (sumM >= 1000 ? (sumM / 1000).toFixed(2) + 'G' : Math.round(sumM) + 'M') : '—';
+				/* Live RX + TX throughput carries its unit: a bare "3.21G" next to
+				 * the port's "10G" reads as a link speed. */
+				var subR = errCnt > 0 ? _('%d err').format(errCnt)
+					: isUp ? (sumM >= 1000 ? (sumM / 1000).toFixed(2) + ' Gbps' : Math.round(sumM) + ' Mbps') : '—';
 				return Object.assign({}, p, {
 					faults: errCnt,
 					media: portMedia(p),
