@@ -1090,6 +1090,7 @@ function topologySvg(opts) {
 
 	var uid = nextSvgId('mtkw-topo');
 	var gradPpeId = uid + '-edge-ppe';
+	var gradLinkId = uid + '-link-ppe';
 	var gradWedId = uid + '-edge-wed';
 	var gradBusId = uid + '-bus';
 	var shadowId = uid + '-sh';
@@ -1155,7 +1156,7 @@ function topologySvg(opts) {
 		if (eOpts.bypass) cls += ' is-bypass';
 		else if (eOpts.err) cls += ' is-err';
 		else if (eOpts.wed) { cls += ' is-active'; strokeAttr = 'url(#' + gradWedId + ')'; }
-		else if (eOpts.active) { cls += ' is-active'; strokeAttr = 'url(#' + gradPpeId + ')'; }
+		else if (eOpts.active) { cls += ' is-active'; strokeAttr = 'url(#' + gradLinkId + ')'; }
 		if (rel) cls += eOpts.related ? ' is-hl' : ' is-dim';
 
 		var pAttrs = { d: d, className: cls };
@@ -1421,7 +1422,13 @@ function topologySvg(opts) {
 			svgEl('stop', { offset: '0%', 'stop-color': 'var(--mtkw-ppe-start)' }),
 			svgEl('stop', { offset: '100%', 'stop-color': 'var(--mtkw-primary)' })
 		]),
-		svgEl('linearGradient', { id: gradWedId, x1: '0%', y1: '0%', x2: '100%', y2: '0%' }, [
+		/* Link gradients span the drawing in user space: a bounding-box
+		 * gradient paints nothing on a level, straight link (zero height). */
+		svgEl('linearGradient', { id: gradLinkId, gradientUnits: 'userSpaceOnUse', x1: cols.port.x + cols.port.w, y1: '0', x2: cols.bus.x, y2: '0' }, [
+			svgEl('stop', { offset: '0%', 'stop-color': 'var(--mtkw-ppe-start)' }),
+			svgEl('stop', { offset: '100%', 'stop-color': 'var(--mtkw-primary)' })
+		]),
+		svgEl('linearGradient', { id: gradWedId, gradientUnits: 'userSpaceOnUse', x1: cols.bus.x + cols.bus.w, y1: '0', x2: cols.wifi.x, y2: '0' }, [
 			svgEl('stop', { offset: '0%', 'stop-color': 'var(--mtkw-wed-start)' }),
 			svgEl('stop', { offset: '100%', 'stop-color': 'var(--mtkw-wed-end)' })
 		]),

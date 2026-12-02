@@ -982,6 +982,39 @@ describe('3. WED <-> Wi-Fi band symmetry & unmapped topology edges', () => {
 		assert.ok(drawer.textContent.includes('Estimated'));
 		assert.ok(drawer.textContent.includes('Band-to-WED pairing is estimated on multi-WED hardware.'));
 	});
+
+	it('lets link gradients and node tone fills reach the screen', (t) => {
+		const env = createEnv({});
+		t.after(() => env.cleanup());
+		const topo = env.aui.topologySvg({
+			ports: [{ netdev: 'eth1', gdm: 1, kind: 'gdm', carrier: 1, speed_mbps: 1000 }],
+			gdmStats: [{ gdm: 1, ppeId: 0 }],
+			ppeList: [{ id: 0, bound: 5, total: 10 }],
+			wedList: [{ id: 0, attached: true, rx: true }],
+			wifiBands: [{ band: 0, wedId: 0, stations: 1 }],
+			hwOffload: true
+		});
+
+		/* A level link has a zero-height bounding box: its gradient must be in user space */
+		const linkGradIds = new Set(topo.querySelectorAll('[data-edge]')
+			.map(n => /^url\(#(.+)\)$/.exec(n.getAttribute('stroke') || ''))
+			.filter(Boolean).map(m => m[1]));
+		assert.equal(linkGradIds.size, 2, 'wired and WED links each reference a gradient');
+		for (const id of linkGradIds) {
+			const grad = findAll(topo, n => n.tagName === 'LINEARGRADIENT' && n.id === id)[0];
+			assert.equal(grad.getAttribute('gradientUnits'), 'userSpaceOnUse', id);
+		}
+
+		/* An author rule beats an SVG presentation attribute: default colours for
+		 * links and node texts may only apply where the element sets none */
+		const css = CSS_SRC.replace(/\/\*[\s\S]*?\*\//g, '');
+		for (const [cls, prop] of [['mtkw-topo-edge', 'stroke'], ['mtkw-node-title', 'fill'], ['mtkw-node-mono', 'fill'], ['mtkw-node-val', 'fill']]) {
+			const rules = [...css.matchAll(new RegExp('\\.mtkw-page \\.' + cls + '([^\\s{,]*) \\{([^}]*)\\}', 'g'))];
+			const sets = body => new RegExp('(^|[;\\s])' + prop + '\\s*:').test(body);
+			assert.equal(rules.some(m => m[1] === '' && sets(m[2])), false, '.' + cls + ' must not set ' + prop + ' unconditionally');
+			assert.ok(rules.some(m => m[1] === ':not([' + prop + '])' && sets(m[2])), '.' + cls + ':not([' + prop + ']) carries the default ' + prop);
+		}
+	});
 });
 
 /* ── 4. Core Frontend Regressions & Strict-CSP / jsmin Hygiene ───────────── */
