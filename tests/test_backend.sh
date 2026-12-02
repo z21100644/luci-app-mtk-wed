@@ -1345,6 +1345,11 @@ ST_OUT=$(printf '{"skip_ppe":true}\n' | MTKW_ROOT="$D" "$SH_BIN" "$RPCD" call ge
 assert_contains "CPU core0 separates sirq=77 and irq=33" "$ST_OUT" '{"id":0,"total":5050,"idle":4040,"sirq":77,"irq":33}'
 assert_contains "CPU core1 separates sirq=43 and irq=17" "$ST_OUT" '{"id":1,"total":4720,"idle":4060,"sirq":43,"irq":17}'
 
+# 5c-2. Board/SoC compatible strings and the CPU summary come from single reads
+assert_contains "getStatus first/last compatible and cpuinfo count/part" "$ST_OUT" '"compatible":"bananapi,bpi-r4","soc":"mediatek,mt7988a","cpu":{"count":2,"arch":"Cortex-A73",'
+PORTS_OUT=$(MTKW_ROOT="$D" "$SH_BIN" "$RPCD" call getPorts)
+assert_contains "getPorts board compatible and model" "$PORTS_OUT" '{"compatible":"bananapi,bpi-r4","model":"Test Filogic Router","ports":['
+
 # 5d. Wi-Fi paired airtime efficiency & signal: fallback when signal avg: absent
 WIFI_OUT=$(MTKW_ROOT="$D" "$SH_BIN" "$RPCD" call getWifiStats)
 assert_eq "Wi-Fi available=true" "$(printf '%s' "$WIFI_OUT" | jsonfilter -e '@.available')" "true"

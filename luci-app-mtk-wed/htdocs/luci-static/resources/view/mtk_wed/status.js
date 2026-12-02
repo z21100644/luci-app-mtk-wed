@@ -35,6 +35,11 @@ var VALID_TABS = [ 'overview', 'ports', 'offload', 'wifi', 'flows' ];
 var VALID_FOLD_KEYS = [ 'faceplate', 'datapath', 'cpu', 'ports', 'wifi', 'flows', 'offload-ctrl' ];
 var PAGE_SIZE = 50;
 var FREQ_HISTORY_MAX = 120;
+/* Datasets no visible card uses are still refreshed at this age, so the tab
+ * alert dots and header anomaly pills never go blind. */
+var HIDDEN_SET_MAX_AGE_MS = 28000;
+var VISIBLE_SET_MAX_AGE_MS = 5500;
+var VIEW_ENTER_MS = 640;
 var WED_RECOVERY_PREFIX = 'cannot save or restore the WED settings; recovery files: ';
 
 /* The view that owns the page. An SPA theme (e.g. luci-theme-footstrap) can
@@ -57,7 +62,11 @@ function lsSet(key, value) {
 	try { window.localStorage.setItem(key, value); } catch (e) {}
 }
 
+/* Parsed once per view: every card builder asks for its fold state. */
+var foldCache = null;
+
 function foldedKeys() {
+	if (foldCache) return foldCache;
 	try {
 		var v = JSON.parse(window.localStorage.getItem(FOLD_KEY));
 		if (Array.isArray(v)) {
@@ -71,10 +80,12 @@ function foldedKeys() {
 				}
 			}
 			if (pruned.length !== v.length) lsSet(FOLD_KEY, JSON.stringify(pruned));
+			foldCache = pruned;
 			return pruned;
 		}
 	} catch (e) {}
-	return [];
+	foldCache = [];
+	return foldCache;
 }
 
 function isFolded(key) {
@@ -84,6 +95,7 @@ function isFolded(key) {
 function setFolded(key, collapsed) {
 	var keys = foldedKeys().filter(function(k) { return k !== key; });
 	if (collapsed && VALID_FOLD_KEYS.indexOf(key) >= 0) keys.push(key);
+	foldCache = keys;
 	lsSet(FOLD_KEY, JSON.stringify(keys));
 }
 
@@ -111,25 +123,13 @@ function notifyError(e) {
 	ui.addNotification(null, E('p', {}, _('Error: %s').format(errText(e))), 'error');
 }
 
-function clearEl(node) {
-	while (node && node.firstChild) node.removeChild(node.firstChild);
-}
+var clearEl = aui.clearNode;
+var patchChildren = aui.patchChildren;
 
 function setChildren(parent, kids) {
 	if (!parent) return;
 	clearEl(parent);
-	appendKids(parent, kids);
-}
-
-function appendKids(parent, kids) {
-	if (!parent || kids === null || kids === undefined || kids === false) return;
-	if (Array.isArray(kids)) {
-		for (var i = 0; i < kids.length; i++) appendKids(parent, kids[i]);
-	} else if (kids instanceof Node) {
-		parent.appendChild(kids);
-	} else {
-		parent.appendChild(document.createTextNode(String(kids)));
-	}
+	aui.appendKids(parent, kids);
 }
 
 function prefersReducedMotion() {
@@ -683,6 +683,7 @@ return view.extend({
 			prevCleanup();
 		}
 		readonly = !L.hasViewPermission();
+		foldCache = null;
 
 		var savedView = lsGet(VIEW_KEY, 'overview');
 		var initAllInOne = savedView === 'all';
@@ -702,6 +703,9 @@ return view.extend({
 			lastUpdated: null,
 			lastErr: null,
 			stale: false,
+			/* Last fetch attempt per optional dataset (view-aware polling) */
+			setAt: { ports: 0, mac: 0, wifi: 0 },
+			setErr: { ports: null, mac: null },
 
 			/* Real delta & history engines */
 			cpuHistory: [],
@@ -780,6 +784,7 @@ return view.extend({
 		var coreFastTimer = null;
 		var wedSettleTimer = null;
 		var ageTimer = null;
+		var enterTimer = null;
 
 		function byId(id) {
 			return id ? page.querySelector('#' + id) : null;
@@ -845,18 +850,65 @@ return view.extend({
 			setTimeout(function() { if (t.isConnected) t.classList.remove('is-flash'); }, 850);
 		}
 
+		/* ── View-Aware Sampling ──────────────────────────────────────────── */
+
+		/* Datasets the cards on screen (and an open inspector) actually show.
+		 * getStatus is always needed: header, banner and tab alerts use it. */
+		function viewNeeds() {
+			var all = app.allInOne || app.activeTab === 'overview' ||
+				(!!app.drawerCtx && app.drawerCtx.kind !== 'flow');
+			return {
+				ports: all || app.activeTab === 'ports',
+				mac: all || app.activeTab === 'ports',
+				wifi: all || app.activeTab === 'wifi',
+				ppe: all || app.activeTab === 'flows' || !!app.drawerCtx
+			};
+		}
+
+		/* A view change can reveal data last sampled at the slow hidden
+		 * cadence: fetch it now instead of waiting for the next poll tick. */
+		function ensureViewData() {
+			if (!statusReady || app.paused || document.hidden || stopDetached()) return;
+			if (pending) {
+				pending.then(ensureViewData, ensureViewData);
+				return;
+			}
+			var need = viewNeeds();
+			var now = Date.now();
+			var stale = [ 'ports', 'mac', 'wifi' ].some(function(k) {
+				return need[k] && (now - app.setAt[k]) > VISIBLE_SET_MAX_AGE_MS;
+			});
+			if (stale) refresh();
+			if (need.ppe && !app.flowFrozen &&
+				(app.flowFetchedAt === null || (now - app.flowFetchedAt) > app.flowInterval * 1000 + 500)) {
+				refreshFlows(true);
+			}
+		}
+
+		/* Rise-in transition for a view the user just switched to (never on polls). */
+		function markViewEnter() {
+			if (prefersReducedMotion()) return;
+			if (enterTimer) clearTimeout(enterTimer);
+			workspaceEl.classList.add('is-enter');
+			enterTimer = setTimeout(function() {
+				enterTimer = null;
+				workspaceEl.classList.remove('is-enter');
+			}, VIEW_ENTER_MS);
+		}
+
 		function navigateTo(tabKey, anchorId, unfoldKey) {
 			if (unfoldKey && isFolded(unfoldKey)) setFolded(unfoldKey, false);
 			if (app.allInOne) {
 				renderWorkspace();
-				if (anchorId) scrollToId(anchorId);
 			} else {
+				if (app.activeTab !== tabKey) markViewEnter();
 				app.activeTab = tabKey;
 				lsSet(VIEW_KEY, tabKey);
 				renderNav();
 				renderWorkspace();
-				if (anchorId) scrollToId(anchorId);
+				ensureViewData();
 			}
+			if (anchorId) scrollToId(anchorId);
 		}
 
 		function effectivePpeNum() {
@@ -969,13 +1021,20 @@ return view.extend({
 			return Object.assign({}, wf, { bands: heldBands });
 		}
 
+		/* Shimmering placeholder shown until the first sample arrives. */
+		function loadingCard() {
+			return E('div', { 'class': 'mtkw-empty-card is-loading', 'aria-busy': 'true' }, _('Loading…'));
+		}
+
 		/* ── Collapsible Spatial Card Helper (persisted in FOLD_KEY) ─────── */
 
 		function makeSpatialCard(opts) {
 			var foldKey = opts.foldKey || null;
 			var collapsed = foldKey ? isFolded(foldKey) : false;
 
-			var bodyWrap = E('div', { 'class': 'mtkw-card-body' }, opts.body || []);
+			/* A folded card renders no body: its builder skips the expensive
+			 * parts, and expanding it builds them from the current state. */
+			var bodyWrap = E('div', { 'class': 'mtkw-card-body' }, collapsed ? [] : (opts.body || []));
 			bodyWrap.hidden = collapsed;
 
 			var titleEl;
@@ -983,6 +1042,7 @@ return view.extend({
 				titleEl = E('button', {
 					'type': 'button',
 					'class': 'mtkw-card-toggle',
+					'data-focus-key': 'fold:' + foldKey,
 					'aria-expanded': String(!collapsed)
 				}, [
 					E('span', { 'class': 'mtkw-card-toggle-ico' }, [ aui.icon('chevron-down', 14) ]),
@@ -1013,9 +1073,13 @@ return view.extend({
 				titleEl.addEventListener('click', function() {
 					var nextCollapsed = sec.getAttribute('data-collapsed') !== 'true';
 					setFolded(foldKey, nextCollapsed);
-					sec.setAttribute('data-collapsed', nextCollapsed ? 'true' : 'false');
-					titleEl.setAttribute('aria-expanded', String(!nextCollapsed));
-					bodyWrap.hidden = nextCollapsed;
+					if (!nextCollapsed) {
+						renderWorkspace();
+						return;
+					}
+					sec.setAttribute('data-collapsed', 'true');
+					titleEl.setAttribute('aria-expanded', 'false');
+					bodyWrap.hidden = true;
 				});
 			}
 
@@ -1338,6 +1402,7 @@ return view.extend({
 			app.drawerCtx = { kind: kind, id: id, extra: extra || null };
 			syncFlowRowSelection();
 			renderDrawerContent(false);
+			ensureViewData();
 		}
 
 		function renderDrawerContent(silent) {
@@ -1862,6 +1927,7 @@ return view.extend({
 					anomalies.push({
 						tone: 'err',
 						text: _('%d port errors').format(errPorts.length),
+						title: errPorts.map(function(p) { return p.netdev; }).join(', '),
 						onClick: function() {
 							app.selectedPortInline = errPorts[0].netdev;
 							app.selectedTopo = { kind: 'port', id: errPorts[0].netdev };
@@ -1913,7 +1979,7 @@ return view.extend({
 					}
 				} else {
 					anomalies.forEach(function(a) {
-						titleRowKids.push(aui.pill(a.text, a.tone, { icon: 'alert', iconSize: 12, onClick: a.onClick }));
+						titleRowKids.push(aui.pill(a.text, a.tone, { icon: 'alert', iconSize: 12, title: a.title, onClick: a.onClick }));
 					});
 				}
 			} else if (!app.stale) {
@@ -1975,7 +2041,15 @@ return view.extend({
 			if (liveState === 'live') dotAttrs['data-tone'] = 'ok';
 			else if (liveState === 'stale') dotAttrs['data-tone'] = 'warn';
 
-			setChildren(headEl, [
+			/* Ambient motion follows the sampling state (paused views hold still). */
+			page.setAttribute('data-live', liveState);
+
+			/* The clock ticks on every poll. Build it with the text on screen so
+			 * an otherwise unchanged header is kept, then update the live node. */
+			var clockText = fmtTimeHMS(app.lastUpdated);
+			var prevClock = byId('mtkw-live-clock');
+
+			patchChildren(headEl, [
 				E('div', { 'class': 'mtkw-head-left' }, [
 					E('div', { 'class': 'mtkw-emblem' }, [ aui.icon('router', 22) ]),
 					E('div', { 'class': 'mtkw-head-stack' }, [
@@ -1995,12 +2069,15 @@ return view.extend({
 					E('div', { 'class': 'mtkw-live-cluster' }, [
 						E('span', dotAttrs),
 						E('span', { 'class': 'mtkw-live-label' }, liveText),
-						E('span', { 'class': 'mtkw-mono mtkw-live-clock', 'id': 'mtkw-live-clock' }, fmtTimeHMS(app.lastUpdated)),
+						E('span', { 'class': 'mtkw-mono mtkw-live-clock', 'id': 'mtkw-live-clock' }, prevClock ? prevClock.textContent : clockText),
 						pauseBtn,
 						refreshBtn
 					])
 				])
 			]);
+
+			var liveClock = byId('mtkw-live-clock');
+			if (liveClock && liveClock.textContent !== clockText) liveClock.textContent = clockText;
 		}
 
 		/* ── Render: Segmented Navigation + All-in-One Bar ───────────────── */
@@ -2043,31 +2120,54 @@ return view.extend({
 			}
 			tabs.push({ id: 'flows', label: _('PPE Flows'), anchor: 'mtkw-sec-flows', unfold: 'flows', count: fCountTxt, filtered: !flowErr && fFiltered, dot: flowErr ? 'err' : null });
 
-			var segBtns = tabs.map(function(t) {
-				var sel = !app.allInOne && app.activeTab === t.id;
+			var selTab = app.allInOne ? null : tabs.filter(function(t) { return t.id === app.activeTab; })[0];
+
+			function activateTab(t) {
+				if (t.unfold && isFolded(t.unfold)) setFolded(t.unfold, false);
+				if (app.allInOne) {
+					renderWorkspace();
+					scrollToId(t.anchor);
+				} else {
+					if (app.activeTab !== t.id) markViewEnter();
+					app.activeTab = t.id;
+					lsSet(VIEW_KEY, t.id);
+					renderNav();
+					renderWorkspace();
+					ensureViewData();
+				}
+			}
+
+			/* WAI-ARIA tabs: arrows, Home and End move along the rail. */
+			function onTabKey(ev, idx) {
+				var nextIdx = ev.key === 'ArrowRight' ? (idx + 1) % tabs.length
+					: ev.key === 'ArrowLeft' ? (idx - 1 + tabs.length) % tabs.length
+						: ev.key === 'Home' ? 0
+							: ev.key === 'End' ? tabs.length - 1
+								: -1;
+				if (nextIdx < 0 || nextIdx === idx) return;
+				ev.preventDefault();
+				if (!app.allInOne) activateTab(tabs[nextIdx]);
+				var target = navEl.querySelector('[data-tab="' + tabs[nextIdx].id + '"]');
+				if (target) target.focus();
+			}
+
+			var segBtns = tabs.map(function(t, idx) {
+				var sel = selTab === t;
 				var btn = E('button', {
 					'type': 'button',
 					'role': 'tab',
 					'class': 'mtkw-seg-btn',
 					'aria-selected': String(sel),
+					'aria-controls': 'mtkw-workspace',
+					'tabindex': (sel || !selTab) ? '0' : '-1',
 					'data-tab': t.id
 				}, [
 					E('span', {}, t.label),
 					t.dot ? E('span', { 'class': 'mtkw-dot', 'data-tone': t.dot }) : null,
 					t.count !== undefined ? E('span', { 'class': 'mtkw-seg-count' + (t.filtered ? ' is-filtered' : '') }, t.count) : null
 				]);
-				btn.addEventListener('click', function() {
-					if (t.unfold && isFolded(t.unfold)) setFolded(t.unfold, false);
-					if (app.allInOne) {
-						renderWorkspace();
-						scrollToId(t.anchor);
-					} else {
-						app.activeTab = t.id;
-						lsSet(VIEW_KEY, t.id);
-						renderNav();
-						renderWorkspace();
-					}
-				});
+				btn.addEventListener('click', function() { activateTab(t); });
+				btn.addEventListener('keydown', function(ev) { onTabKey(ev, idx); });
 				return btn;
 			});
 
@@ -2080,11 +2180,21 @@ return view.extend({
 			allBtn.addEventListener('click', function() {
 				app.allInOne = !app.allInOne;
 				lsSet(VIEW_KEY, app.allInOne ? 'all' : app.activeTab);
+				markViewEnter();
 				renderNav();
 				renderWorkspace();
+				ensureViewData();
 			});
 
-			setChildren(navEl, [
+			if (selTab) {
+				workspaceEl.setAttribute('role', 'tabpanel');
+				workspaceEl.setAttribute('aria-label', selTab.label);
+			} else {
+				workspaceEl.removeAttribute('role');
+				workspaceEl.removeAttribute('aria-label');
+			}
+
+			patchChildren(navEl, [
 				E('div', { 'class': 'mtkw-seg-rail', 'role': 'tablist', 'aria-label': _('Status views') }, segBtns),
 				allBtn
 			]);
@@ -2122,7 +2232,7 @@ return view.extend({
 				}, [ _('System → Reboot'), aui.icon('arrow-right', 13) ]);
 			}
 
-			setChildren(rebootBannerEl, [
+			patchChildren(rebootBannerEl, [
 				E('div', { 'class': 'mtkw-reboot-body' }, [
 					E('div', { 'class': 'mtkw-reboot-ico-box' }, [ aui.icon('alert', 18) ]),
 					E('div', {}, [
@@ -2319,8 +2429,10 @@ return view.extend({
 			]);
 
 			var bodyNodes = [];
-			if (!ports.length) {
-				bodyNodes.push(E('div', { 'class': 'mtkw-empty-card' }, app.statusKnown ? _('Port data unavailable') : _('Loading…')));
+			if (isFolded('faceplate')) {
+				/* Folded: the body is built when the card is expanded. */
+			} else if (!ports.length) {
+				bodyNodes.push(app.statusKnown ? E('div', { 'class': 'mtkw-empty-card' }, _('Port data unavailable')) : loadingCard());
 			} else {
 				var groups = [];
 				if (directPorts.length) {
@@ -2399,25 +2511,64 @@ return view.extend({
 			var ppeStale = !ppeAbsent && !!st.ppeFailed && ppeKnown && ppes.length > 0;
 			var ppeArcTone = (ppeStale || foSt.mismatch || hwActive === false) ? 'warn' : 'ppe';
 
-			var ppeFooterKids = ppes.length ? ppes.map(function(e) {
+			/* One footer grammar for all four tiles: label · bar (or trend) ·
+			 * value rows that start right under the gauge, then a one-line
+			 * caption pinned to the bottom edge. */
+			function statRow(o) {
+				var mid = o.mid;
+				if (!mid) {
+					var fill = aui.barFill('mtkw-cap-fill', o.pct);
+					if (o.tone) fill.setAttribute('data-tone', o.tone);
+					mid = E('div', { 'class': 'mtkw-cap-bar' }, [ fill ]);
+				}
+				var valAttrs = { 'class': 'mtkw-stat-val' };
+				if (o.valueTone) {
+					valAttrs['class'] += ' mtkw-tone';
+					valAttrs['data-tone'] = o.valueTone;
+				}
+				var kids = [
+					E('span', { 'class': 'mtkw-stat-lbl' }, o.label),
+					mid,
+					E('span', valAttrs, o.value)
+				];
+				if (typeof o.onClick !== 'function') return E('span', { 'class': 'mtkw-stat-row' }, kids);
+				var btn = E('button', {
+					'type': 'button',
+					'class': 'mtkw-stat-row',
+					'data-focus-key': o.focusKey,
+					'title': o.title || null
+				}, kids);
+				btn.addEventListener('click', o.onClick);
+				return btn;
+			}
+
+			function gaugeFooter(rows, emptyNode, caption) {
+				return E('div', { 'class': 'mtkw-gauge-footer' }, [
+					(rows && rows.length) ? E('div', { 'class': 'mtkw-stat-list' }, rows) : emptyNode,
+					caption ? E('div', { 'class': 'mtkw-mono mtkw-gauge-cap', 'title': caption }, caption) : null
+				]);
+			}
+
+			var ppeV4 = 0, ppeV6 = 0, ppeHasProto = false;
+			var ppeRows = ppes.map(function(e) {
 				var eBound = Number(e.bound) || 0;
 				var eTotal = Number(e.total) || 0;
-				var p = eTotal > 0 ? Math.round((eBound / eTotal) * 100) : 0;
-				var eCntTxt = (eTotal >= 10000 || eBound >= 10000) ? (aui.fmtK(eBound) + '/' + aui.fmtK(eTotal)) : (eBound + '/' + eTotal);
-				var rowBtn = E('button', {
-					'type': 'button',
-					'class': 'mtkw-ppe-row-btn',
-					'title': _('Filter %s flows').format('PPE' + e.id)
-				}, [
-					E('span', { 'class': 'mtkw-ppe-row-lbl' }, 'PPE' + e.id),
-					E('div', { 'class': 'mtkw-cap-bar' }, [ aui.barFill('mtkw-cap-fill', p) ]),
-					E('span', { 'class': 'mtkw-ppe-row-cnt' }, eCntTxt)
-				]);
-				rowBtn.addEventListener('click', function() { setFlowPpeAndJump(String(e.id), false); });
-				return rowBtn;
-			}) : [
-				aui.pill(ppeAbsent ? _('PPE debugfs not found') : (st.ppeFailed ? _('Unknown') : _('Loading…')), '')
-			];
+				if (typeof e.ipv4 === 'number' || typeof e.ipv6 === 'number') ppeHasProto = true;
+				ppeV4 += Number(e.ipv4) || 0;
+				ppeV6 += Number(e.ipv6) || 0;
+				return statRow({
+					label: 'PPE' + e.id,
+					pct: eTotal > 0 ? Math.round((eBound / eTotal) * 100) : 0,
+					tone: ppeArcTone,
+					value: (eTotal >= 10000 || eBound >= 10000) ? (aui.fmtK(eBound) + '/' + aui.fmtK(eTotal)) : (eBound + '/' + eTotal),
+					focusKey: 'ppe-row:' + e.id,
+					title: _('Filter %s flows').format('PPE' + e.id),
+					onClick: function() { setFlowPpeAndJump(String(e.id), false); }
+				});
+			});
+			var ppeFooter = gaugeFooter(ppeRows,
+				aui.pill(ppeAbsent ? _('PPE debugfs not found') : (st.ppeFailed ? _('Unknown') : _('Loading…')), ''),
+				ppeHasProto ? ('IPv4 ' + fmtCount(ppeV4) + ' · IPv6 ' + fmtCount(ppeV6)) : '');
 
 			var ppeTopPill = ppeStale
 				? (foSt.mismatch
@@ -2438,7 +2589,7 @@ return view.extend({
 						? _('%d PPE · %s').format(ppes.length, ppeModeTxt)
 						: (st.ppeFailed ? _('Unknown') : _('Loading…'));
 
-			var c1 = E('div', { 'class': 'mtkw-gauge-card' }, [
+			var c1 = E('div', { 'class': 'mtkw-gauge-card', 'data-tone': ppeArcTone }, [
 				E('div', { 'class': 'mtkw-gauge-top' }, [
 					E('div', {}, [
 						E('div', { 'class': 'mtkw-gauge-title' }, _('PPE Bind Rate')),
@@ -2460,7 +2611,7 @@ return view.extend({
 						ariaLabel: _('PPE Bind Rate') + ' ' + ((!ppeAbsent && ppeKnown) ? (bindPct.toFixed(1) + '%' + (ppeStale ? ' (' + _('Stale') + ')' : '')) : '')
 					})
 				]),
-				E('div', { 'class': 'mtkw-gauge-footer' }, ppeFooterKids)
+				ppeFooter
 			]);
 
 			/* 2. WED Wireless Acceleration */
@@ -2468,19 +2619,37 @@ return view.extend({
 			var wedVer = weds.length && weds[0].version != null ? 'v' + weds[0].version : '';
 			var ws = app.statusKnown ? wedState(st) : { kind: '', code: 'unknown', text: _('Unknown') };
 
-			var wedChips = weds.length ? E('div', { 'class': 'mtkw-chip-row' }, weds.map(function(w) {
-				var tone = !w.attached ? '' : w.rx === true ? 'wed' : 'warn';
-				var lbl = 'WED' + w.id + ' ' + (!w.attached ? _('Not attached') : w.rx === true ? _('TX + RX') : w.rx === false ? _('TX only') : _('TX, RX unknown'));
-				return aui.badge(lbl, tone, {
+			/* WED state is categorical, not a quantity: one lamp per direction
+			 * (lit, off, or dashed when the RX capability cannot be read). */
+			function wedLamps(w) {
+				var tx = w.attached ? 'on' : 'off';
+				var rx = !w.attached ? 'off' : w.rx === true ? 'on' : w.rx === false ? 'off' : 'unknown';
+				return E('span', { 'class': 'mtkw-seg-pair', 'aria-hidden': 'true' }, [
+					E('span', { 'class': 'mtkw-seg', 'data-state': tx }, 'TX'),
+					E('span', { 'class': 'mtkw-seg', 'data-state': rx }, 'RX')
+				]);
+			}
+
+			var wedRows = weds.map(function(w) {
+				var full = w.attached && w.rx === true;
+				return statRow({
+					label: 'WED' + w.id,
+					mid: wedLamps(w),
+					value: !w.attached ? _('Not attached') : full ? _('TX + RX') : w.rx === false ? _('TX only') : _('TX, RX unknown'),
+					valueTone: !w.attached ? '' : full ? 'wed' : 'warn',
+					focusKey: 'wed-row:' + w.id,
 					onClick: function() { handleSelectNode('wed', w.id); }
 				});
-			})) : aui.pill(Array.isArray(st.wed) ? _('No WED instances found') : _('Unknown'), '');
+			});
+			var wedFooter = gaugeFooter(wedRows,
+				aui.pill(Array.isArray(st.wed) ? _('No WED instances found') : _('Unknown'), ''),
+				weds.length ? ('WO ' + woFirmware(wedFwSource(weds[0], st))) : '');
 
-			var c2 = E('div', { 'class': 'mtkw-gauge-card' }, [
+			var c2 = E('div', { 'class': 'mtkw-gauge-card', 'data-tone': ws.code === 'reboot_required' ? 'warn' : 'wed' }, [
 				E('div', { 'class': 'mtkw-gauge-top' }, [
 					E('div', {}, [
 						E('div', { 'class': 'mtkw-gauge-title' }, _('Wi-Fi Acceleration (WED)')),
-						E('div', { 'class': 'mtkw-gauge-sub mtkw-mono' },
+						E('div', { 'class': 'mtkw-gauge-sub' },
 							((st.wed_param && st.wed_param.module) || '—') + (wedVer ? ' · WED ' + wedVer : ''))
 					]),
 					aui.pill(ws.text, ws.kind === 'ok' ? 'wed' : ws.kind)
@@ -2495,11 +2664,7 @@ return view.extend({
 						ariaLabel: _('Wi-Fi Acceleration (WED)') + ' ' + wedAttached + '/' + weds.length
 					})
 				]),
-				E('div', { 'class': 'mtkw-gauge-footer' }, [
-					wedChips,
-					weds.length ? E('div', { 'class': 'mtkw-mono mtkw-gauge-wo' },
-						'WO ' + woFirmware(wedFwSource(weds[0], st))) : null
-				])
+				wedFooter
 			]);
 
 			/* 3. CPU Dual-Ring Thermal & Clock Headroom */
@@ -2507,43 +2672,51 @@ return view.extend({
 			var tg = tempGrade(tempC);
 			var tempPct = tempC !== null ? ((tempC - 25) / 75) * 100 : 0;
 			var freqPct = (cpu.cpufreq !== false && cpu.hw_max_freq > 0) ? ((cpu.cur_freq || 0) / cpu.hw_max_freq) * 100 : 0;
-			var freqVals = app.cpuHistory.map(function(pt) { return pt.freq; });
-			var sparkSvg = aui.sparklineSvg(freqVals, cpu.hw_max_freq || cpu.max_freq || 1800000, {
-				minVal: cpu.min_freq || 400000,
-				disabled: cpu.cpufreq === false,
-				gradId: 'mtkw-sp-cpu'
-			});
-
 			var coreSum = summarizeCoreSamples(app.coreSamples);
-			var cpuSubMeta;
-			var cpuSubAlert = false;
-			if (coreSum && !coreSum.pending) {
-				cpuSubMeta = _('Load %s').format(Math.round(coreSum.avgUsage) + '%') + ' · ' +
-					(cpu.cpufreq === false ? _('Fixed clock') : Math.round((cpu.max_freq || cpu.hw_max_freq || 0) / 1000) + 'M');
-				cpuSubAlert = coreSum.avgUsage >= 60 || coreSum.avgSirq >= 25;
-			} else if (cpu.cpufreq === false) {
-				cpuSubMeta = _('No cpufreq OPP');
-			} else {
-				cpuSubMeta = _('Max %s').format(aui.fmtFreq(cpu.max_freq || cpu.hw_max_freq));
+			var coreReady = !!(coreSum && !coreSum.pending);
+			var loadPct = coreReady ? Math.round(coreSum.avgUsage) : 0;
+			var sirqPct = coreReady ? Math.round(coreSum.avgSirq) : 0;
+			var loadTone = loadPct >= 85 ? 'err' : loadPct >= 60 ? 'warn' : 'ppe';
+			var sirqTone = sirqPct >= 40 ? 'err' : sirqPct >= 25 ? 'warn' : 'wed';
+
+			var cpuRows = [
+				statRow({
+					label: _('Load'), pct: loadPct, tone: loadTone,
+					value: coreReady ? (loadPct + '%') : '—',
+					valueTone: loadTone === 'ppe' ? '' : loadTone
+				}),
+				statRow({
+					label: 'SoftIRQ', pct: sirqPct, tone: sirqTone,
+					value: coreReady ? (sirqPct + '%') : '—',
+					valueTone: sirqTone === 'wed' ? '' : sirqTone
+				})
+			];
+			if (cpu.cpufreq !== false) {
+				cpuRows.push(statRow({
+					label: 'MHz',
+					mid: aui.sparklineSvg(app.cpuHistory.map(function(pt) { return pt.freq; }), cpu.hw_max_freq || cpu.max_freq || 1800000, {
+						minVal: cpu.min_freq || 400000,
+						gradId: 'mtkw-sp-cpu',
+						stretch: true
+					}),
+					value: cpu.cur_freq > 0 ? String(Math.round(cpu.cur_freq / 1000)) : '—'
+				}));
 			}
 
-			var cpuFootBtn = E('button', {
+			/* One control for the whole readout: it opens the CPU card. */
+			var cpuJump = E('button', {
 				'type': 'button',
-				'class': 'mtkw-cpu-foot-btn',
+				'class': 'mtkw-stat-group',
+				'data-focus-key': 'gauge-cpu',
 				'title': _('CPU Frequency & Utilization')
-			}, [
-				E('div', { 'class': 'mtkw-cpu-foot-stack' }, [
-					E('span', { 'class': 'mtkw-mono mtkw-cpu-foot-gov' },
-						cpu.cpufreq === false ? _('Fixed clock') : (cpu.governor ? governorLabel(cpu.governor) : '—')),
-					E('span', {
-						'class': 'mtkw-mono mtkw-cpu-foot-sub' + (cpuSubAlert ? ' is-alert' : '')
-					}, cpuSubMeta)
-				]),
-				sparkSvg
-			]);
-			cpuFootBtn.addEventListener('click', function() { navigateTo('offload', 'mtkw-sec-cpu', 'cpu'); });
+			}, cpuRows);
+			cpuJump.addEventListener('click', function() { navigateTo('offload', 'mtkw-sec-cpu', 'cpu'); });
 
-			var c3 = E('div', { 'class': 'mtkw-gauge-card' }, [
+			var cpuFooter = gaugeFooter([ cpuJump ], null, cpu.cpufreq === false
+				? (_('Fixed clock') + ' · ' + _('No cpufreq OPP'))
+				: ((cpu.governor ? governorLabel(cpu.governor) : '—') + ' · ' + _('Max %s').format(aui.fmtFreq(cpu.max_freq || cpu.hw_max_freq))));
+
+			var c3 = E('div', { 'class': 'mtkw-gauge-card', 'data-tone': tg.tone || 'wed' }, [
 				E('div', { 'class': 'mtkw-gauge-top' }, [
 					E('div', {}, [
 						E('div', { 'class': 'mtkw-gauge-title' }, _('CPU Temperature')),
@@ -2562,7 +2735,7 @@ return view.extend({
 						ariaLabel: _('CPU Temperature') + ' ' + (tempC !== null ? tempC.toFixed(1) + ' °C' : 'N/A')
 					})
 				]),
-				E('div', { 'class': 'mtkw-gauge-footer' }, [ cpuFootBtn ])
+				cpuFooter
 			]);
 
 			/* 4. Wi-Fi Airtime Efficiency (Active Bands Only + Honest No-PHY/No-AP vs iw_missing) */
@@ -2603,16 +2776,28 @@ return view.extend({
 				? (noWifiHw ? _('No Wi-Fi hardware') : noAp ? _('No active AP') : (iwMissing || wifiErr) ? _('Wi-Fi stats unavailable') : _('No active bands'))
 				: (hasAvgAir ? _('%d band links').format(sumLinks) : _('No clients'));
 
-			var wifiFootNode = bands.length
-				? E('div', { 'class': 'mtkw-chip-row' }, bands.map(function(b) {
-					var bm = aui.BANDS[b.band] || { name: 'B' + b.band, tone: 'primary' };
-					return aui.badge(bm.name + ' ' + (hasValidEff(b) ? (b.airtime_efficiency + '%') : '—'), bm.tone, {
-						onClick: function() { handleSelectNode('wifi', b.band); }
-					});
-				}))
-				: aui.pill(iwMissing ? _('Install iw') : noAp ? _('No active AP') : noWifiHw ? _('Wired offload only') : _('Unavailable'), '');
+			var wifiTx = 0, wifiHasTx = false;
+			var wifiRows = bands.map(function(b) {
+				var bm = aui.BANDS[b.band] || { name: 'B' + b.band, tone: 'primary' };
+				var eff = hasValidEff(b);
+				if (typeof b.tx_mbps === 'number' && isFinite(b.tx_mbps)) {
+					wifiHasTx = true;
+					wifiTx += b.tx_mbps;
+				}
+				return statRow({
+					label: bm.name,
+					pct: eff ? b.airtime_efficiency : 0,
+					tone: bm.tone,
+					value: eff ? (b.airtime_efficiency + '%') : '—',
+					focusKey: 'wifi-row:' + b.band,
+					onClick: function() { handleSelectNode('wifi', b.band); }
+				});
+			});
+			var wifiFooter = gaugeFooter(wifiRows,
+				aui.pill(iwMissing ? _('Install iw') : noAp ? _('No active AP') : noWifiHw ? _('Wired offload only') : _('Unavailable'), ''),
+				wifiHasTx ? ('TX ' + aui.fmtMbps(wifiTx) + ' Mbps') : '');
 
-			var c4 = E('div', { 'class': 'mtkw-gauge-card' }, [
+			var c4 = E('div', { 'class': 'mtkw-gauge-card', 'data-tone': airTone }, [
 				E('div', { 'class': 'mtkw-gauge-top' }, [
 					E('div', {}, [
 						E('div', { 'class': 'mtkw-gauge-title' }, _('Wi-Fi Airtime Efficiency')),
@@ -2631,7 +2816,7 @@ return view.extend({
 						ariaLabel: _('Wi-Fi Airtime Efficiency') + ' ' + (hasAvgAir ? (avgAir + '%') : '—')
 					})
 				]),
-				E('div', { 'class': 'mtkw-gauge-footer' }, [ wifiFootNode ])
+				wifiFooter
 			]);
 
 			return E('section', {
@@ -3032,7 +3217,8 @@ return view.extend({
 					: topoNoAp ? _('Wired offload only')
 						: wf.error ? _(wf.error) : _('Wired offload only');
 
-			var topoStage = aui.topologySvg({
+			var topoFolded = isFolded('datapath');
+			var topoStage = topoFolded ? null : aui.topologySvg({
 				ports: topoPorts,
 				gdmStats: topoGdms,
 				ppeList: topoPpes,
@@ -3066,7 +3252,7 @@ return view.extend({
 				title: _('Hardware Datapath Topology & Controls'),
 				badges: badges,
 				actions: [ legend ],
-				body: [ topoStage ].concat(buildProgressiveControlsFooter(true))
+				body: topoFolded ? [] : [ topoStage ].concat(buildProgressiveControlsFooter(true))
 			});
 		}
 
@@ -3154,7 +3340,8 @@ return view.extend({
 			var tempC = fmtTempC(cpu.temp_milli);
 			var tg = tempGrade(tempC);
 			var foCpu = app.statusKnown ? flowState(st) : { hwActive: null };
-			var coresPanel = buildPerCorePanel(foCpu.hwActive);
+			var cpuFolded = isFolded('cpu');
+			var coresPanel = cpuFolded ? null : buildPerCorePanel(foCpu.hwActive);
 
 			var tempPill = aui.badge(tempC !== null ? (tempC.toFixed(1) + ' °C · ' + tg.text) : 'N/A', tg.tone);
 
@@ -3185,7 +3372,7 @@ return view.extend({
 					: aui.fmtFreq(curFreqVal), 'primary')
 				: null;
 
-			var chartEl = aui.cpuChartSvg({
+			var chartEl = cpuFolded ? null : aui.cpuChartSvg({
 				history: app.cpuHistory,
 				hwMaxFreq: hwMax,
 				maxFreq: curMax,
@@ -3333,9 +3520,11 @@ return view.extend({
 			var switcher = E('div', { 'class': 'mtkw-sub-tabs', 'role': 'tablist', 'aria-label': _('Port and GDM views') }, [ pTabBtn, gTabBtn ]);
 			var bodyNodes = [];
 
-			if (app.portsSubTab === 'ports') {
+			if (isFolded('ports')) {
+				/* Folded: the body is built when the card is expanded. */
+			} else if (app.portsSubTab === 'ports') {
 				if (!ports.length) {
-					bodyNodes.push(E('div', { 'class': 'mtkw-empty-card' }, app.statusKnown ? _('Port data unavailable') : _('Loading…')));
+					bodyNodes.push(app.statusKnown ? E('div', { 'class': 'mtkw-empty-card' }, _('Port data unavailable')) : loadingCard());
 				} else {
 					var maxB = 1;
 					ports.forEach(function(p) { maxB = Math.max(maxB, Number(p.rx_bytes) || 0, Number(p.tx_bytes) || 0); });
@@ -3524,7 +3713,9 @@ return view.extend({
 			}
 
 			var body = [];
-			if (wf.available === false) {
+			if (isFolded('wifi')) {
+				/* Folded: the body is built when the card is expanded. */
+			} else if (wf.available === false) {
 				var iwMissing = isIwMissing(wf);
 				var retryBtn = E('button', { 'type': 'button', 'class': 'mtkw-btn' }, _('Try again'));
 				retryBtn.addEventListener('click', function() { refresh(true); });
@@ -3596,6 +3787,7 @@ return view.extend({
 					var toggleBtn = E('button', {
 						'type': 'button',
 						'class': 'mtkw-btn mtkw-btn-soft mtkw-btn-sm',
+						'data-focus-key': 'wifi-links:' + band.band,
 						'aria-expanded': String(expanded)
 					}, [
 						expanded ? _('Hide link details') : _('Show link details'),
@@ -3610,7 +3802,8 @@ return view.extend({
 
 					var inspBtn = E('button', {
 						'type': 'button',
-						'class': 'mtkw-btn mtkw-btn-soft mtkw-btn-sm'
+						'class': 'mtkw-btn mtkw-btn-soft mtkw-btn-sm',
+						'data-focus-key': 'wifi-inspect:' + band.band
 					}, [ aui.icon('inspect', 13), _('Inspector') ]);
 					inspBtn.addEventListener('click', function() { openInspector('wifi', band.band); });
 
@@ -3696,9 +3889,13 @@ return view.extend({
 
 		function syncFlowAgeBadge(el) {
 			if (!el) return;
-			el.textContent = currentFlowAgeText();
-			if (isFlowAgeWarn()) el.setAttribute('data-tone', 'warn');
-			else el.removeAttribute('data-tone');
+			var txt = currentFlowAgeText();
+			if (el.textContent !== txt) el.textContent = txt;
+			if (isFlowAgeWarn()) {
+				if (el.getAttribute('data-tone') !== 'warn') el.setAttribute('data-tone', 'warn');
+			} else if (el.getAttribute('data-tone') !== null) {
+				el.removeAttribute('data-tone');
+			}
 		}
 
 		function flowMatchedTotal() {
@@ -3990,6 +4187,7 @@ return view.extend({
 					var btn = E('button', {
 						'type': 'button',
 						'class': 'mtkw-fchip',
+						'data-focus-key': 'fchip:' + ariaLabel + ':' + it.val,
 						'aria-pressed': String(String(curVal) === String(it.val))
 					}, it.label);
 					btn.addEventListener('click', function() { onPick(it.val); });
@@ -4070,6 +4268,7 @@ return view.extend({
 
 		function buildFlowsCard() {
 			var summaryTxt = flowSummaryText();
+			var flowsFolded = isFolded('flows');
 
 			var intSel = E('select', {
 				'id': 'mtkw-ppe-interval',
@@ -4133,7 +4332,7 @@ return view.extend({
 			});
 
 			var toolbar = E('div', { 'class': 'mtkw-flow-toolbar' }, [
-				E('div', { 'class': 'mtkw-filter-groups', 'id': 'mtkw-flow-filters' }, buildFlowFilterNodes()),
+				E('div', { 'class': 'mtkw-filter-groups', 'id': 'mtkw-flow-filters' }, flowsFolded ? [] : buildFlowFilterNodes()),
 				E('div', { 'class': 'mtkw-search-wrap' }, [
 					E('span', { 'class': 'mtkw-search-ico' }, [ aui.icon('search', 14) ]),
 					searchInput,
@@ -4141,7 +4340,14 @@ return view.extend({
 				])
 			]);
 
-			var contentHost = E('div', { 'id': 'mtkw-flows-content' }, buildFlowsDynamicNodes());
+			var contentHost = E('div', { 'id': 'mtkw-flows-content' }, flowsFolded ? [] : buildFlowsDynamicNodes());
+
+			/* The age badge ticks every second (ageTimer): build it as shown on
+			 * screen so an unchanged table is kept; renderWorkspace syncs it. */
+			var prevAge = byId('mtkw-flow-age');
+			var ageBadge = prevAge
+				? aui.badge(prevAge.textContent, prevAge.getAttribute('data-tone') || '', { id: 'mtkw-flow-age' })
+				: aui.badge(currentFlowAgeText(), isFlowAgeWarn() ? 'warn' : '', { id: 'mtkw-flow-age' });
 
 			return makeSpatialCard({
 				id: 'mtkw-sec-flows',
@@ -4150,7 +4356,7 @@ return view.extend({
 				title: _('PPE Flow Offload Entries'),
 				badges: [ aui.badge(summaryTxt, '', { id: 'mtkw-flow-count', className: 'mtkw-pill--wrap' }) ],
 				actions: [
-					aui.badge(currentFlowAgeText(), isFlowAgeWarn() ? 'warn' : '', { id: 'mtkw-flow-age' }),
+					ageBadge,
 					freezeBtn,
 					intSel
 				],
@@ -4173,48 +4379,16 @@ return view.extend({
 			});
 		}
 
-		function replaceCardById(id, nextNode) {
-			var cur = byId(id);
-			if (cur && cur.parentNode && nextNode && typeof cur.parentNode.replaceChild === 'function') {
-				cur.parentNode.replaceChild(nextNode, cur);
-			}
-		}
-
+		/* Poll-driven renders keep the card that holds a focused form field
+		 * untouched, so typing and open dropdowns survive the refresh. */
 		function renderWorkspacePreservingForm() {
-			var keepId = activeFormCardId();
-			if (!keepId || !byId(keepId)) {
-				renderWorkspace();
-				return;
-			}
-			if (keepId !== 'mtkw-sec-faceplate' && byId('mtkw-sec-faceplate')) replaceCardById('mtkw-sec-faceplate', buildFaceplateCard());
-			if (keepId !== 'mtkw-sec-gauges' && byId('mtkw-sec-gauges')) replaceCardById('mtkw-sec-gauges', buildArcGaugesGrid());
-			if (keepId !== 'mtkw-sec-datapath' && byId('mtkw-sec-datapath')) replaceCardById('mtkw-sec-datapath', buildSpatialTopologyCard());
-			if (keepId !== 'mtkw-sec-cpu' && byId('mtkw-sec-cpu')) replaceCardById('mtkw-sec-cpu', buildCpuStudioCard());
-			if (keepId !== 'mtkw-sec-ports' && byId('mtkw-sec-ports')) replaceCardById('mtkw-sec-ports', buildPortsStudioCard());
-			if (keepId !== 'mtkw-sec-wifi' && byId('mtkw-sec-wifi')) {
-				var wfNext = buildWifiStudioCard();
-				if (wfNext) replaceCardById('mtkw-sec-wifi', wfNext);
-			}
-			if (keepId !== 'mtkw-sec-offload-ctrl' && byId('mtkw-sec-offload-ctrl')) {
-				replaceCardById('mtkw-sec-offload-ctrl', buildOffloadCtrlCard());
-			}
-			if (keepId === 'mtkw-sec-flows') {
-				if (byId('mtkw-flows-content')) renderFlowsDynamic();
-			} else if (byId('mtkw-sec-flows')) {
-				replaceCardById('mtkw-sec-flows', buildFlowsCard());
-			}
+			renderWorkspace(true);
 		}
 
-		function renderWorkspace() {
-			if (!app.allInOne && app.activeTab === 'wifi' && !showWifiSection() && app.lastWifi !== null) {
-				app.activeTab = 'overview';
-				lsSet(VIEW_KEY, 'overview');
-				renderNav();
-			}
-
+		function buildWorkspaceCards() {
 			if (app.allInOne) {
 				var wifiAll = buildWifiStudioCard();
-				setChildren(workspaceEl, [
+				return [
 					buildFaceplateCard(),
 					buildArcGaugesGrid(),
 					E('div', { 'class': 'mtkw-sec-divider' }, _('Hardware Datapath & Controls')),
@@ -4227,30 +4401,34 @@ return view.extend({
 					wifiAll,
 					E('div', { 'class': 'mtkw-sec-divider' }, _('PPE Flow Offload Entries')),
 					buildFlowsCard()
-				]);
-				return;
+				];
+			}
+			if (app.activeTab === 'overview') return [ buildFaceplateCard(), buildArcGaugesGrid(), buildSpatialTopologyCard() ];
+			if (app.activeTab === 'ports') return [ buildFaceplateCard(), buildPortsStudioCard() ];
+			if (app.activeTab === 'offload') return [ buildCpuStudioCard(), buildOffloadCtrlCard() ];
+			if (app.activeTab === 'flows') return [ buildFlowsCard() ];
+			if (app.activeTab === 'wifi') {
+				return [ buildWifiStudioCard() || E('div', { 'class': 'mtkw-card' }, [ loadingCard() ]) ];
+			}
+			return [];
+		}
+
+		/* Cards are reconciled by id: a card whose new build is identical is
+		 * kept as is, so an idle router costs no layout or paint per poll. */
+		function renderWorkspace(preserveForm) {
+			if (!app.allInOne && app.activeTab === 'wifi' && !showWifiSection() && app.lastWifi !== null) {
+				app.activeTab = 'overview';
+				lsSet(VIEW_KEY, 'overview');
+				renderNav();
 			}
 
-			if (app.activeTab === 'overview') {
-				setChildren(workspaceEl, [
-					buildFaceplateCard(),
-					buildArcGaugesGrid(),
-					buildSpatialTopologyCard()
-				]);
-			} else if (app.activeTab === 'ports') {
-				setChildren(workspaceEl, [
-					buildFaceplateCard(),
-					buildPortsStudioCard()
-				]);
-			} else if (app.activeTab === 'offload') {
-				setChildren(workspaceEl, [ buildCpuStudioCard(), buildOffloadCtrlCard() ]);
-			} else if (app.activeTab === 'wifi') {
-				var wfCard = buildWifiStudioCard();
-				if (wfCard) setChildren(workspaceEl, [ wfCard ]);
-				else setChildren(workspaceEl, [ E('div', { 'class': 'mtkw-card' }, [ E('div', { 'class': 'mtkw-empty-card' }, _('Loading…')) ]) ]);
-			} else if (app.activeTab === 'flows') {
-				setChildren(workspaceEl, [ buildFlowsCard() ]);
-			}
+			var keepId = preserveForm === true ? activeFormCardId() : null;
+			if (keepId && !byId(keepId)) keepId = null;
+
+			patchChildren(workspaceEl, buildWorkspaceCards(), { protectId: keepId });
+			syncFlowAgeBadge(byId('mtkw-flow-age'));
+
+			if (keepId === 'mtkw-sec-flows' && byId('mtkw-flows-content')) renderFlowsDynamic();
 		}
 
 		function renderAll() {
@@ -4399,19 +4577,33 @@ return view.extend({
 			var stErr = null, ptErr = null, msErr = null;
 			var gen = app.settingsGen;
 
+			/* Each optional dataset costs the router an rpcd exec (ethtool, iw,
+			 * ubus): sample it every tick only while a visible card shows it,
+			 * otherwise at the slow cadence that keeps the alert dots honest.
+			 * A manual or post-save refresh samples everything. */
+			var now = Date.now();
+			var need = viewNeeds();
+			function due(k) {
+				return force === true || need[k] || !app.setAt[k] || (now - app.setAt[k]) >= HIDDEN_SET_MAX_AGE_MS;
+			}
+			var getPorts = due('ports'), getMac = due('mac'), getWifi = due('wifi');
+			if (getPorts) app.setAt.ports = now;
+			if (getMac) app.setAt.mac = now;
+			if (getWifi) app.setAt.wifi = now;
+
 			pending = Promise.all([
 				callStatus(true).catch(function(e) { stErr = e; return {}; }),
-				callPorts().catch(function(e) { ptErr = e; return {}; }),
-				callMacStats().catch(function(e) { msErr = e; return { available: false }; }),
-				callWifiStats().catch(function(e) { return { available: false, has_wifi: true, error: errText(e) }; })
+				getPorts ? callPorts().catch(function(e) { ptErr = e; return {}; }) : null,
+				getMac ? callMacStats().catch(function(e) { msErr = e; return { available: false }; }) : null,
+				getWifi ? callWifiStats().catch(function(e) { return { available: false, has_wifi: true, error: errText(e) }; }) : null
 			]).then(function(d) {
 				if (!isLive()) return;
 
 				var prevStatus = app.lastStatus || {};
 				var st = stErr ? Object.assign({}, app.lastGood || {}) : Object.assign({}, d[0] || {});
-				var pt = ptErr ? (app.lastPortsGood || {}) : (d[1] || {});
-				var ms = msErr ? (app.lastMacGood || d[2]) : d[2];
-				var wf = applyWifiRateHold(d[3]);
+				var pt = !getPorts ? (app.lastPorts || {}) : ptErr ? (app.lastPortsGood || {}) : (d[1] || {});
+				var ms = !getMac ? app.lastMac : msErr ? (app.lastMacGood || d[2]) : d[2];
+				var wf = !getWifi ? app.lastWifi : applyWifiRateHold(d[3]);
 
 				var fresh = gen === app.settingsGen;
 
@@ -4445,14 +4637,21 @@ return view.extend({
 					if (needsFastCore) scheduleFastCoreSample();
 				}
 
-				if (!ptErr) {
-					app.lastPortsGood = pt;
-					ingestPortRates(pt.ports);
+				if (getPorts) {
+					app.setErr.ports = ptErr;
+					if (!ptErr) {
+						app.lastPortsGood = pt;
+						ingestPortRates(pt.ports);
+					}
 				}
 
-				if (!msErr) app.lastMacGood = ms;
+				if (getMac) {
+					app.setErr.mac = msErr;
+					if (!msErr) app.lastMacGood = ms;
+				}
 
-				var err = stErr || ptErr || msErr;
+				/* A skipped dataset keeps the outcome of its last attempt. */
+				var err = stErr || app.setErr.ports || app.setErr.mac;
 				app.stale = !!err;
 				app.lastErr = err || null;
 				if (!err) app.lastUpdated = Date.now();
@@ -4482,7 +4681,13 @@ return view.extend({
 			return p ? p.then(function() { return refresh(true); }, function() { return refresh(true); }) : refresh(true);
 		}
 
+		/* Views without a PPE card only show the tab counter: the debugfs
+		 * scan is the costliest read, so sample it at the slow cadence there. */
 		function pollPpe() {
+			if (!viewNeeds().ppe && app.flowFetchedAt !== null &&
+				(Date.now() - app.flowFetchedAt) < HIDDEN_SET_MAX_AGE_MS) {
+				return Promise.resolve();
+			}
 			return refreshFlows(true);
 		}
 
@@ -4544,6 +4749,7 @@ return view.extend({
 			if (coreFastTimer) { clearTimeout(coreFastTimer); coreFastTimer = null; }
 			clearWedSettleTimer();
 			if (ageTimer) { clearInterval(ageTimer); ageTimer = null; }
+			if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
 			poll.remove(refresh);
 			poll.remove(pollPpe);
 			drawer.destroy();

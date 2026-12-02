@@ -29,6 +29,24 @@ detected automatically from the system, so no per-board configuration is needed:
     with no inline `<style>` injection.
   - Includes live **Pause/Resume**, automatic background-tab pause, **PPE Flow Table
     Freeze**, and **Read-Only** ACL gating when the logged-in user lacks write permission.
+  - **View-aware sampling**: `getStatus` is polled every 5 seconds, while the port, GDM MAC,
+    Wi-Fi, and PPE reads (each an `rpcd` exec running `ubus`, `ethtool`, `iw`, or a debugfs
+    scan on the router) are sampled every tick only while a visible card or the open
+    Inspector shows them. Hidden datasets drop to a ~30-second cadence that keeps the tab
+    alert dots and header anomaly pills current, and are fetched at once when a view
+    reveals them; **Refresh** always samples everything.
+  - **Render budget**: each poll reconciles the page by region, so a header, tab rail, or
+    card whose new build is identical keeps its DOM (hover, scroll, selection, and
+    animation state included) and costs no layout or paint. Folded cards build no body,
+    off-screen scrollers skip rendering, and ambient motion holds while sampling is paused
+    or stale.
+  - **Keyboard & focus continuity**: the tab rail follows the WAI-ARIA tabs pattern (roving
+    `tabindex`; `←` / `→` / `Home` / `End`), the Inspector Drawer traps `Tab` while open,
+    and focus stays on the same control when a poll rebuilds the region around it.
+  - **Luminous material layer**: layered card surfaces with specular edges, tone-matched
+    gauge auras, a brushed-metal faceplate with recessed bays and glowing link LEDs, a
+    blueprint dot grid behind the datapath, and tactile press states, all drawn with
+    token-driven CSS gradients and filters (no images, no inline styles) in both themes.
 - **Overview & interactive datapath**:
   - Four radial **Arc Gauges** summarizing PPE bind rate, WED offload state, CPU thermal
     and clock state, and active Wi-Fi airtime efficiency.
@@ -153,7 +171,8 @@ python3 tests/test_packaging.py
 - `tests/test_frontend.mjs`: Zero-dependency Node.js (`node:test`) frontend suite covering
   PPE stale telemetry propagation, real-timestamp CPU chart plotting and gap breaks,
   bijective WED↔Wi-Fi band mapping across single- and multi-WED topologies, RPC reply
-  validation, and read-only ACL gating.
+  validation, read-only ACL gating, view-aware sampling cadence, region reuse and focus
+  continuity across polls, folded-card laziness, and tab-rail keyboard navigation.
 - `tests/test_packaging.py`: Static packaging, `jsmin` / strict-CSP, PO/POT bijection
   (`c-format` flags and `po2lmo` `sfh_hash` collision checks), file permissions, and
   release archive verification.

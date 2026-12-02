@@ -93,6 +93,175 @@ function clearNode(node) {
 	while (node && node.firstChild) node.removeChild(node.firstChild);
 }
 
+/* ── Keyed Region Reconciliation & Focus Continuity ──────────────────────── */
+
+var FOCUSABLE_SEL = 'button,a[href],input,select,textarea,[tabindex]:not([tabindex="-1"])';
+var FOCUS_KEY_ATTRS = [ 'data-focus-key', 'data-tab', 'data-port-bay', 'data-flow-row' ];
+
+function focusSafe(el) {
+	if (!el || typeof el.focus !== 'function') return;
+	try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+}
+
+function isNodeConnected(el) {
+	if (!el) return false;
+	if (el.isConnected !== undefined) return !!el.isConnected;
+	return document.contains ? document.contains(el) : true;
+}
+
+function listFocusables(root) {
+	if (!root || !root.querySelectorAll) return [];
+	return Array.prototype.slice.call(root.querySelectorAll(FOCUSABLE_SEL));
+}
+
+function tagOf(el) {
+	return String((el && el.tagName) || '').toLowerCase();
+}
+
+/* Stable identity of a control across rebuilds: id, then semantic data keys. */
+function focusKeyOf(el) {
+	if (!el || !el.getAttribute) return '';
+	if (el.id) return '#' + el.id;
+	var kind = el.getAttribute('data-topo-kind');
+	if (kind !== null) return 'topo:' + tagOf(el) + ':' + kind + ':' + el.getAttribute('data-topo-id');
+	for (var i = 0; i < FOCUS_KEY_ATTRS.length; i++) {
+		var v = el.getAttribute(FOCUS_KEY_ATTRS[i]);
+		if (v !== null) return FOCUS_KEY_ATTRS[i] + ':' + v;
+	}
+	return '';
+}
+
+function captureFocus(root) {
+	var active = document.activeElement;
+	if (!root || !active || active === document.body || active === document.documentElement) return null;
+	if (!root.contains || !root.contains(active)) return null;
+	return {
+		el: active,
+		key: focusKeyOf(active),
+		tag: tagOf(active),
+		ariaLabel: active.getAttribute ? (active.getAttribute('aria-label') || '') : '',
+		text: String(active.textContent || '').trim(),
+		index: listFocusables(root).indexOf(active)
+	};
+}
+
+/* Put focus back on the control that replaced the focused one, if any.
+ * A control without a stable key is matched by tag plus label or text; among
+ * equal candidates (e.g. one "Inspector" button per band) the one nearest to
+ * the old position wins. With no counterpart, focus is left alone: guessing
+ * by position could arm an unrelated button for the next Space or Enter. */
+function restoreFocus(root, sig) {
+	if (!sig || !root) return null;
+	if (isNodeConnected(sig.el) && root.contains(sig.el)) {
+		if (document.activeElement !== sig.el) focusSafe(sig.el);
+		return sig.el;
+	}
+	var list = listFocusables(root);
+	var match = null, best = Infinity;
+	for (var i = 0; i < list.length; i++) {
+		var el = list[i];
+		var hit;
+		if (sig.key) {
+			hit = focusKeyOf(el) === sig.key;
+		} else if (tagOf(el) !== sig.tag || focusKeyOf(el)) {
+			hit = false;
+		} else if (sig.ariaLabel) {
+			hit = el.getAttribute('aria-label') === sig.ariaLabel;
+		} else {
+			hit = !!sig.text && String(el.textContent || '').trim() === sig.text;
+		}
+		if (hit && Math.abs(i - sig.index) < best) {
+			best = Math.abs(i - sig.index);
+			match = el;
+		}
+	}
+	if (match) focusSafe(match);
+	return match;
+}
+
+/* isEqualNode() does not see live form state: selectedness and typed values
+ * are properties, so compare them as well before a subtree is reused. */
+function formState(root) {
+	if (!root || !root.querySelectorAll) return '';
+	var list = root.querySelectorAll('select,input,textarea');
+	var out = [];
+	for (var i = 0; i < list.length; i++) out.push(String(list[i].value) + (list[i].checked ? '\u0001' : ''));
+	return out.join('\u0000');
+}
+
+function sameDom(a, b) {
+	if (!a || !b || typeof a.isEqualNode !== 'function') return false;
+	return a.isEqualNode(b) && formState(a) === formState(b);
+}
+
+function isTextNode(n) {
+	return !!n && (n.nodeType === 3 || n.tagName === '#text' || n.tagName === undefined);
+}
+
+function nodeKey(n) {
+	if (isTextNode(n)) return '#text';
+	if (n.id) return '#' + n.id;
+	return String(n.tagName) + '.' + String((n.getAttribute && n.getAttribute('class')) || '');
+}
+
+function flatKids(kids, out) {
+	if (kids === null || kids === undefined || kids === false) return out;
+	if (Array.isArray(kids)) {
+		for (var i = 0; i < kids.length; i++) flatKids(kids[i], out);
+	} else if (kids instanceof Node) {
+		out.push(kids);
+	} else {
+		out.push(document.createTextNode(String(kids)));
+	}
+	return out;
+}
+
+/* Replace the children of `host` with `kids`, keeping every child whose new
+ * build is identical: unchanged regions keep their hover, scroll, selection
+ * and animation state, and nothing is laid out or painted again. A child
+ * with `opts.protectId` is never replaced (a card holding a focused field).
+ * Reused children are never detached, so focus inside them survives; focus
+ * inside a replaced child moves to its rebuilt counterpart. */
+function patchChildren(host, kids, opts) {
+	if (!host) return;
+	opts = opts || {};
+	var next = flatKids(kids, []);
+	var sig = captureFocus(host);
+	var cursor = host.firstChild;
+
+	for (var i = 0; i < next.length; i++) {
+		var n = next[i];
+		var key = nodeKey(n);
+		var old = null;
+		if (cursor && nodeKey(cursor) === key) {
+			old = cursor;
+		} else if (n.id && cursor) {
+			for (var s = cursor.nextSibling; s; s = s.nextSibling) {
+				if (nodeKey(s) === key) { old = s; break; }
+			}
+			while (old && cursor !== old) {
+				var drop = cursor;
+				cursor = cursor.nextSibling;
+				host.removeChild(drop);
+			}
+		}
+		if (!old) {
+			if (cursor) host.insertBefore(n, cursor);
+			else host.appendChild(n);
+			continue;
+		}
+		cursor = old.nextSibling;
+		if ((opts.protectId && old.id === opts.protectId) || sameDom(old, n)) continue;
+		host.replaceChild(n, old);
+	}
+	while (cursor) {
+		var rest = cursor;
+		cursor = cursor.nextSibling;
+		host.removeChild(rest);
+	}
+	restoreFocus(host, sig);
+}
+
 /* Band metadata shared by gauges, topology and Wi-Fi cards */
 var BANDS = [
 	{ name: '2.4G', full: '2.4 GHz', tone: 'b24', varName: '--mtkw-band-24', tintVar: '--mtkw-band-24-tint', maxMbps: 688 },
@@ -597,7 +766,7 @@ function arcGauge(opts) {
 
 	if (ratio > 0.006) {
 		kids.push(svgEl('path', {
-			className: 'mtkw-arc-glow',
+			className: 'mtkw-arc-glow mtkw-arc-fill', pathLength: '100',
 			d: arcPath(cx, cy, r, startDeg, startDeg + sweepDeg * ratio),
 			fill: 'none', stroke: 'url(#' + gradId + ')', 'stroke-width': sw, 'stroke-linecap': 'round'
 		}));
@@ -626,7 +795,7 @@ function arcGauge(opts) {
 
 function dualRingGauge(opts) {
 	opts = opts || {};
-	var cx = 92, cy = 76, rOut = 69, swOut = 10.5, rIn = 54, swIn = 4.5;
+	var cx = 92, cy = 76, rOut = 68, swOut = 10.5, rIn = 53, swIn = 4.5;
 	var startDeg = 150, sweepDeg = 240;
 	var outRatio = clampPct(opts.tempPct) / 100;
 	var inRatio = clampPct(opts.freqPct) / 100;
@@ -655,7 +824,7 @@ function dualRingGauge(opts) {
 
 	if (outRatio > 0.006) {
 		kids.push(svgEl('path', {
-			className: 'mtkw-arc-glow',
+			className: 'mtkw-arc-glow mtkw-arc-fill', pathLength: '100',
 			d: arcPath(cx, cy, rOut, startDeg, startDeg + sweepDeg * outRatio),
 			fill: 'none', stroke: 'url(#' + outGrad + ')', 'stroke-width': swOut, 'stroke-linecap': 'round'
 		}));
@@ -668,6 +837,7 @@ function dualRingGauge(opts) {
 
 	if (inRatio > 0.006) {
 		kids.push(svgEl('path', {
+			className: 'mtkw-arc-fill', pathLength: '100',
 			d: arcPath(cx, cy, rIn, startDeg, startDeg + sweepDeg * inRatio),
 			fill: 'none', stroke: 'url(#' + inGrad + ')', 'stroke-width': swIn, 'stroke-linecap': 'round'
 		}));
@@ -701,9 +871,15 @@ function sparklineSvg(values, maxVal, opts) {
 	var h = opts.height || 26;
 	var minV = opts.minVal !== undefined ? Number(opts.minVal) : 0;
 	var maxV = Math.max(Number(maxVal) || 1, minV + 1);
+	var svgAttrs = { width: w, height: h, viewBox: '0 0 120 26', 'aria-hidden': 'true' };
+	/* Stretch mode fills its container; the stylesheet keeps strokes unscaled. */
+	if (opts.stretch) {
+		svgAttrs.className = 'mtkw-spark is-stretch';
+		svgAttrs.preserveAspectRatio = 'none';
+	}
 
 	if (opts.disabled || arr.length < 2) {
-		return svgEl('svg', { width: w, height: h, viewBox: '0 0 120 26', 'aria-hidden': 'true' }, [
+		return svgEl('svg', svgAttrs, [
 			svgEl('line', { x1: 4, y1: 13, x2: 116, y2: 13, stroke: 'var(--mtkw-border-strong)', 'stroke-dasharray': '3 3' })
 		]);
 	}
@@ -716,7 +892,7 @@ function sparklineSvg(values, maxVal, opts) {
 		return sx.toFixed(1) + ',' + sy.toFixed(1);
 	});
 
-	return svgEl('svg', { width: w, height: h, viewBox: '0 0 120 26', 'aria-hidden': 'true' }, [
+	return svgEl('svg', svgAttrs, [
 		svgEl('defs', null, [
 			svgEl('linearGradient', { id: gradId, x1: '0', y1: '0', x2: '0', y2: '1' }, [
 				svgEl('stop', { offset: '0%', 'stop-color': 'var(--mtkw-ppe-start)', 'stop-opacity': '0.32' }),
@@ -741,11 +917,21 @@ function portFaceplateSvg(port, opts) {
 	var ledL = isUp ? spd.color : 'var(--mtkw-border-strong)';
 	var ledR = fault ? 'var(--mtkw-err)' : isUp ? 'var(--mtkw-wed)' : 'var(--mtkw-border-strong)';
 
+	/* A lit LED carries its colour as `color`, so the stylesheet can add a
+	 * currentColor glow without any inline style. */
+	function led(tag, geom, fill, lit) {
+		geom.fill = fill;
+		geom.className = lit ? 'mtkw-led is-on' : 'mtkw-led';
+		if (lit) geom.color = fill;
+		return svgEl(tag, geom);
+	}
+	var litR = fault || isUp;
+
 	if (media === 'sfp') {
 		var sfpKids = [
 			svgEl('rect', { x: 1, y: 1, width: 74, height: 46, rx: 6, fill: 'var(--mtkw-surface-2)', stroke: 'var(--mtkw-border-mid)', 'stroke-width': '1.2' }),
-			svgEl('circle', { cx: 14, cy: 7.5, r: 2.6, fill: ledL }),
-			svgEl('circle', { cx: 62, cy: 7.5, r: 2.6, fill: ledR }),
+			led('circle', { cx: 14, cy: 7.5, r: 2.6 }, ledL, isUp),
+			led('circle', { cx: 62, cy: 7.5, r: 2.6 }, ledR, litR),
 			svgEl('rect', { x: 7, y: 13, width: 62, height: 28, rx: 4, fill: cavFill })
 		];
 		if (isUp) {
@@ -774,8 +960,8 @@ function portFaceplateSvg(port, opts) {
 		var pinCol = isUp ? '#eab308' : '#64748b';
 		var rjKids = [
 			svgEl('rect', { x: 2, y: 1, width: 68, height: 46, rx: 6, fill: 'var(--mtkw-surface-2)', stroke: 'var(--mtkw-border-mid)', 'stroke-width': '1.2' }),
-			svgEl('rect', { x: 9, y: 5.5, width: 10, height: 3.6, rx: 1.5, fill: ledL }),
-			svgEl('rect', { x: 53, y: 5.5, width: 10, height: 3.6, rx: 1.5, fill: ledR }),
+			led('rect', { x: 9, y: 5.5, width: 10, height: 3.6, rx: 1.5 }, ledL, isUp),
+			led('rect', { x: 53, y: 5.5, width: 10, height: 3.6, rx: 1.5 }, ledR, litR),
 			svgEl('path', { d: 'M12 15h11v-2.8h5V9.5h16v2.7h5V15h11v25H12z', fill: cavFill })
 		];
 		for (var i = 0; i < 8; i++) {
@@ -787,8 +973,8 @@ function portFaceplateSvg(port, opts) {
 	/* Neutral hardware Ethernet socket when connector media is unknown */
 	var genKids = [
 		svgEl('rect', { x: 2, y: 1, width: 68, height: 46, rx: 6, fill: 'var(--mtkw-surface-2)', stroke: 'var(--mtkw-border-mid)', 'stroke-width': '1.2' }),
-		svgEl('circle', { cx: 13, cy: 7.5, r: 2.4, fill: ledL }),
-		svgEl('circle', { cx: 59, cy: 7.5, r: 2.4, fill: ledR }),
+		led('circle', { cx: 13, cy: 7.5, r: 2.4 }, ledL, isUp),
+		led('circle', { cx: 59, cy: 7.5, r: 2.4 }, ledR, litR),
 		svgEl('rect', { x: 9, y: 13, width: 54, height: 28, rx: 4, fill: cavFill }),
 		svgEl('rect', {
 			x: 16, y: 19, width: 40, height: 16, rx: 3,
@@ -904,6 +1090,7 @@ function topologySvg(opts) {
 
 	var uid = nextSvgId('mtkw-topo');
 	var gradPpeId = uid + '-edge-ppe';
+	var gradLinkId = uid + '-link-ppe';
 	var gradWedId = uid + '-edge-wed';
 	var gradBusId = uid + '-bus';
 	var shadowId = uid + '-sh';
@@ -969,7 +1156,7 @@ function topologySvg(opts) {
 		if (eOpts.bypass) cls += ' is-bypass';
 		else if (eOpts.err) cls += ' is-err';
 		else if (eOpts.wed) { cls += ' is-active'; strokeAttr = 'url(#' + gradWedId + ')'; }
-		else if (eOpts.active) { cls += ' is-active'; strokeAttr = 'url(#' + gradPpeId + ')'; }
+		else if (eOpts.active) { cls += ' is-active'; strokeAttr = 'url(#' + gradLinkId + ')'; }
 		if (rel) cls += eOpts.related ? ' is-hl' : ' is-dim';
 
 		var pAttrs = { d: d, className: cls };
@@ -1235,7 +1422,13 @@ function topologySvg(opts) {
 			svgEl('stop', { offset: '0%', 'stop-color': 'var(--mtkw-ppe-start)' }),
 			svgEl('stop', { offset: '100%', 'stop-color': 'var(--mtkw-primary)' })
 		]),
-		svgEl('linearGradient', { id: gradWedId, x1: '0%', y1: '0%', x2: '100%', y2: '0%' }, [
+		/* Link gradients span the drawing in user space: a bounding-box
+		 * gradient paints nothing on a level, straight link (zero height). */
+		svgEl('linearGradient', { id: gradLinkId, gradientUnits: 'userSpaceOnUse', x1: cols.port.x + cols.port.w, y1: '0', x2: cols.bus.x, y2: '0' }, [
+			svgEl('stop', { offset: '0%', 'stop-color': 'var(--mtkw-ppe-start)' }),
+			svgEl('stop', { offset: '100%', 'stop-color': 'var(--mtkw-primary)' })
+		]),
+		svgEl('linearGradient', { id: gradWedId, gradientUnits: 'userSpaceOnUse', x1: cols.bus.x + cols.bus.w, y1: '0', x2: cols.wifi.x, y2: '0' }, [
 			svgEl('stop', { offset: '0%', 'stop-color': 'var(--mtkw-wed-start)' }),
 			svgEl('stop', { offset: '100%', 'stop-color': 'var(--mtkw-wed-end)' })
 		]),
@@ -1244,7 +1437,8 @@ function topologySvg(opts) {
 			svgEl('stop', { offset: '100%', 'stop-color': 'var(--mtkw-wed-tint)' })
 		]),
 		svgEl('filter', { id: shadowId, x: '-8%', y: '-12%', width: '116%', height: '132%' }, [
-			svgEl('feDropShadow', { dx: '0', dy: '2', stdDeviation: '3', 'flood-color': '#0f172a', 'flood-opacity': isDarkMode() ? '0.38' : '0.07' })
+			/* Shadow strength is a theme token: no dark-mode probe per build */
+			svgEl('feDropShadow', { className: 'mtkw-topo-shadow', dx: '0', dy: '2', stdDeviation: '3' })
 		])
 	]);
 
@@ -1760,7 +1954,6 @@ function createDrawer(container, opts) {
 	var lastFocused = null;
 	var lastFocusedId = '';
 	var lastFocusedTopo = null;
-	var FOCUSABLE_SEL = 'button,a[href],input,select,textarea,[tabindex]:not([tabindex="-1"])';
 
 	var backdrop = E('div', { 'class': 'mtkw-drawer-backdrop' });
 	var headEl = E('div', { 'class': 'mtkw-drawer-head' }, [
@@ -1785,17 +1978,6 @@ function createDrawer(container, opts) {
 	var layer = E('div', { 'class': 'mtkw-drawer-layer' }, [ backdrop, aside ]);
 	if (container) container.appendChild(layer);
 
-	function focusSafe(el) {
-		if (!el || typeof el.focus !== 'function') return;
-		try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
-	}
-
-	function isNodeConnected(el) {
-		if (!el) return false;
-		if (el.isConnected !== undefined) return !!el.isConnected;
-		return document.contains ? document.contains(el) : true;
-	}
-
 	function getSectionName(el) {
 		if (!el) return '';
 		if (headEl.contains && headEl.contains(el)) return 'head';
@@ -1809,11 +1991,6 @@ function createDrawer(container, opts) {
 		if (name === 'body') return bodyEl;
 		if (name === 'foot') return footEl;
 		return aside;
-	}
-
-	function listFocusables(root) {
-		if (!root || !root.querySelectorAll) return [];
-		return Array.prototype.slice.call(root.querySelectorAll(FOCUSABLE_SEL));
 	}
 
 	function captureDrawerFocus(active) {
@@ -1907,8 +2084,26 @@ function createDrawer(container, opts) {
 		if (onClose) onClose();
 	}
 
+	/* aria-modal dialog: Tab and Shift+Tab cycle inside the open sheet. */
+	function trapTab(ev) {
+		var list = listFocusables(aside).filter(function(el) { return !el.disabled; });
+		if (!list.length) { ev.preventDefault(); return; }
+		var first = list[0], last = list[list.length - 1];
+		var active = document.activeElement;
+		var inside = !!(active && aside.contains && aside.contains(active));
+		if (ev.shiftKey && (!inside || active === first)) {
+			ev.preventDefault();
+			focusSafe(last);
+		} else if (!ev.shiftKey && (!inside || active === last)) {
+			ev.preventDefault();
+			focusSafe(first);
+		}
+	}
+
 	function onKeyDown(ev) {
-		if (ev.key === 'Escape' && openState) close();
+		if (!openState) return;
+		if (ev.key === 'Escape') close();
+		else if (ev.key === 'Tab') trapTab(ev);
 	}
 
 	backdrop.addEventListener('click', close);
@@ -2156,6 +2351,12 @@ function copyText(text, btnEl, labels) {
 return baseclass.extend({
 	E: E,
 	svgEl: svgEl,
+	clearNode: clearNode,
+	appendKids: appendDomKids,
+	patchChildren: patchChildren,
+	sameDom: sameDom,
+	captureFocus: captureFocus,
+	restoreFocus: restoreFocus,
 	CSS_PATH: (tokens && tokens.cssPath) ? tokens.cssPath : 'view/mtk_wed/mtk-wed.css',
 	BANDS: BANDS,
 	ensureCss: ensureCss,

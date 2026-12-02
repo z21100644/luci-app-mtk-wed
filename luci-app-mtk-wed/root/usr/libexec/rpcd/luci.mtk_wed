@@ -571,20 +571,44 @@ uci_pkg_apply() {
 
 # ── Board / CPU ─────────────────────────────────────────────────────────
 
-board_compatible() {
-	tr '\0' ' ' 2>/dev/null < "$R/proc/device-tree/compatible" | awk '{print $1}'
+# The device tree's compatible list, read by one process per call and kept:
+# $COMPAT_BOARD is its first string and $COMPAT_SOC its last, which names
+# the SoC, e.g. "mediatek,mt7988a". The strings are NUL-separated.
+COMPAT_LOADED=
+compat_load() {
+	local all
+	[ -z "$COMPAT_LOADED" ] || return 0
+	COMPAT_LOADED=1; COMPAT_BOARD=; COMPAT_SOC=
+	all=$(tr '\0\t\n' '   ' 2>/dev/null < "$R/proc/device-tree/compatible") || all=
+	all=${all#"${all%%[! ]*}"}
+	all=${all%"${all##*[! ]}"}
+	[ -n "$all" ] || return 0
+	COMPAT_BOARD=${all%% *}
+	COMPAT_SOC=${all##* }
 }
 
-# The last compatible string names the SoC, e.g. "mediatek,mt7988a".
+board_compatible() {
+	compat_load
+	printf '%s\n' "$COMPAT_BOARD"
+}
+
 soc_compatible() {
-	tr '\0' ' ' 2>/dev/null < "$R/proc/device-tree/compatible" | awk '{print $NF}'
+	compat_load
+	printf '%s\n' "$COMPAT_SOC"
+}
+
+# First cpufreq policy directory in $POLICY, empty without cpufreq.
+cpu_policy_dir() {
+	POLICY=
+	for POLICY in "$R"/sys/devices/system/cpu/cpufreq/policy*; do
+		[ -d "$POLICY" ] && return 0
+	done
+	POLICY=
 }
 
 cpu_policy() {
-	local p
-	for p in "$R"/sys/devices/system/cpu/cpufreq/policy*; do
-		[ -d "$p" ] && { printf '%s' "$p"; return; }
-	done
+	cpu_policy_dir
+	printf '%s' "$POLICY"
 }
 
 # CPU temperature in millidegrees into $RI (0 when unknown).
@@ -600,11 +624,17 @@ cpu_temp_milli() {
 }
 
 cpu_json() {
-	local p gov govs freqs cur min max hwmax count arch temp cores=
+	local p gov govs freqs cur min max hwmax count arch= temp info cpufreq=false cores=
 	cpu_recover_if_idle
-	p=$(cpu_policy)
-	count=$(grep -c '^processor' "$R/proc/cpuinfo" 2>/dev/null)
-	arch=$(awk -F': *' '/^CPU part/{print $2; exit}' "$R/proc/cpuinfo" 2>/dev/null)
+	cpu_policy_dir; p=$POLICY
+	[ -z "$p" ] || cpufreq=true
+	# Core count and the first CPU part from a single pass over cpuinfo.
+	info=$(awk -F': *' '
+		/^processor/ { n++ }
+		/^CPU part/ && !seen { part = $2; seen = 1 }
+		END { print n + 0; print part }' "$R/proc/cpuinfo" 2>/dev/null) || info=
+	count=${info%%"$NL"*}
+	case "$info" in *"$NL"*) arch=${info#*"$NL"} ;; esac
 	case "$arch" in
 		0xd09) arch='Cortex-A73' ;; 0xd08) arch='Cortex-A72' ;;
 		0xd03) arch='Cortex-A53' ;; 0xd05) arch='Cortex-A55' ;;
@@ -635,7 +665,7 @@ cpu_json() {
 	js "$govs"; govs=$JS
 	js "$freqs"; freqs=$JS
 	printf '"cpu":{"count":%s,"arch":"%s","temp_milli":%s,"cpufreq":%s,"governor":"%s","governors":"%s","frequencies":"%s","cur_freq":%s,"min_freq":%s,"hw_max_freq":%s,"max_freq":%s,"cores":[%s]}' \
-		"$count" "$arch" "$temp" "$([ -n "$p" ] && echo true || echo false)" \
+		"$count" "$arch" "$temp" "$cpufreq" \
 		"$gov" "$govs" "$freqs" "${cur:-0}" "${min:-0}" "${hwmax:-0}" "${max:-0}" "$cores"
 }
 
@@ -1008,7 +1038,8 @@ wed_module() {
 	done
 	# No radio yet: MT7981/MT7986 carry a built-in WMAC driven by mt7915e,
 	# MT7987/MT7988 boards use mt7996e PCIe cards.
-	case "$(soc_compatible)" in
+	compat_load
+	case "$COMPAT_SOC" in
 		*mt7981*|*mt7986*) printf 'mt7915e' ;;
 		*) printf 'mt7996e' ;;
 	esac
@@ -1262,8 +1293,9 @@ get_status() {
 	skip_ppe=$(json_input "$1" skip_ppe)
 	rd "$R/tmp/sysinfo/model"; js "$RD"
 	printf '{"model":"%s",' "$JS"
-	js "$(board_compatible)"; printf '"compatible":"%s",' "$JS"
-	soc=$(soc_compatible)
+	compat_load
+	js "$COMPAT_BOARD"; printf '"compatible":"%s",' "$JS"
+	soc=$COMPAT_SOC
 	js "$soc"; printf '"soc":"%s",' "$JS"
 	cpu_json; printf ','
 	# The page gets these counters from the same snapshot as its flow rows.
@@ -1442,7 +1474,7 @@ port_json() {
 }
 
 get_ports() {
-	local wan n i c drv gdm role kind conduit out="" first=1 iflink
+	local wan n i c drv gdm role kind conduit compat out="" first=1 iflink
 	WP=
 	wan_interface wan
 	wan_interface wan6
@@ -1476,8 +1508,10 @@ get_ports() {
 		port_json "$n" "$role" "$kind" "$gdm" "$conduit"
 		out="$out$PJ"
 	done
-	printf '{"compatible":"%s","model":"%s","ports":[%s]}' \
-		"$(json_str "$(board_compatible)")" "$(json_str "$(read_first "$R/tmp/sysinfo/model")")" "$out"
+	compat_load
+	js "$COMPAT_BOARD"; compat=$JS
+	rd "$R/tmp/sysinfo/model"; js "$RD"
+	printf '{"compatible":"%s","model":"%s","ports":[%s]}' "$compat" "$JS" "$out"
 }
 
 # GDM MAC counters from ethtool -S (mtk_ethtool_stats[] in mtk_eth_soc.c).
