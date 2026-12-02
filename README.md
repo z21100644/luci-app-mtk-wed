@@ -60,12 +60,6 @@ detected automatically from the system, so no per-board configuration is needed:
   - WED↔Wi-Fi band topology links include only `attached` WED instances and explicitly mark
     band pairing on multi-WED hardware as **Estimated** (mainline kernel `debugfs` does not
     export per-WED 802.11 band binding).
-  - The topology uses level, straight links only. Each GDM is a lane (its ports, the GDM,
-    its PPE); the ports of a switch are chips inside one card; what is shared is a bus:
-    the MTK FE ↔ WED offload bus, and a radio bus (the mt76 driver) that WEDs and Wi-Fi
-    bands tap, so no link has to claim a WED-to-band pairing. Each band names the WED
-    that offloads it, prefixed with `~` when the pairing is estimated. Below ~940 px the
-    drawing scrolls sideways instead of shrinking its labels.
 - **Ethernet ports & GDM MACs**:
   - **Physical Faceplate** view with `ethtool`-detected connector media (`RJ45` / `SFP+`
     / neutral fallback), negotiated speeds from `10M` to `10G`, link state, live RX/TX

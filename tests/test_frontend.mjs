@@ -982,48 +982,6 @@ describe('3. WED <-> Wi-Fi band symmetry & unmapped topology edges', () => {
 		assert.ok(drawer.textContent.includes('Estimated'));
 		assert.ok(drawer.textContent.includes('Band-to-WED pairing is estimated on multi-WED hardware.'));
 	});
-	it('lays the datapath out as lanes and buses with level links only', (t) => {
-		const env = createEnv({});
-		t.after(() => env.cleanup());
-		const port = (netdev, gdm, carrier) => ({ netdev, gdm, kind: gdm === 0 ? 'gsw' : 'gdm', role: 'lan', carrier, speed_mbps: 1000 });
-		const topo = env.aui.topologySvg({
-			ports: [port('eth1', 1, 1), port('lan1', 0, 1), port('lan2', 0, 1), port('lan3', 0, 0)],
-			gdmStats: [{ gdm: 1, ppeId: 1 }, { gdm: 0, ppeId: 0 }],
-			ppeList: [{ id: 1, bound: 5, total: 10 }, { id: 0, bound: 5, total: 10 }],
-			wedList: [{ id: 0, attached: true, rx: true }, { id: 1, attached: true, rx: true }, { id: 2, attached: false }],
-			wifiBands: [
-				{ band: 0, wedId: 0, wedTag: '~WED0', stations: 2 },
-				{ band: 1, wedId: 1, wedTag: '~WED1', stations: 3 },
-				{ band: 2, wedId: null, stations: 1 }
-			],
-			hwOffload: true
-		});
-		const links = topo.querySelectorAll('[data-edge]');
-		const byKind = kind => links.filter(n => n.getAttribute('data-edge') === kind);
-
-		/* Every link is one level, straight segment: nothing crosses or bends */
-		for (const n of links) {
-			const m = /^M([\d.]+),([\d.]+) L([\d.]+),([\d.]+)$/.exec(n.getAttribute('d'));
-			assert.ok(m, 'straight link: ' + n.getAttribute('d'));
-			assert.equal(m[2], m[4], n.getAttribute('data-edge') + ' link is level');
-		}
-
-		/* One link per GDM lane: the switch ports are chips inside one card */
-		assert.equal(byKind('port-gdm').length, 2);
-		const svgNodes = findAll(topo, n => n.classList.contains('mtkw-topo-node'));
-		const portNodes = svgNodes.filter(n => n.getAttribute('data-topo-kind') === 'port');
-		assert.equal(portNodes.length, 4, 'every port stays selectable');
-		assert.equal(portNodes.filter(n => n.classList.contains('is-chip')).length, 3, 'lan1-3 are chips of the switch card');
-		assert.equal(findAll(topo, n => n.classList.contains('mtkw-topo-group')).length, 1);
-
-		/* WEDs and the bands they serve tap the radio bus; the band names its WED */
-		assert.equal(byKind('wed-radio').length, 3);
-		assert.equal(byKind('wed-wifi').length, 2, 'the unmapped band does not tap the bus');
-		const band = id => svgNodes.filter(n => n.getAttribute('data-topo-kind') === 'wifi' && n.getAttribute('data-topo-id') === id)[0];
-		assert.ok(band('0').textContent.includes('~WED0'));
-		assert.ok(band('1').textContent.includes('~WED1'));
-		assert.equal(band('2').textContent.includes('WED'), false);
-	});
 });
 
 /* ── 4. Core Frontend Regressions & Strict-CSP / jsmin Hygiene ───────────── */
