@@ -1095,45 +1095,52 @@ function topologySvg(opts) {
 	var shadowId = uid + '-sh';
 
 	var gradBarId = uid + '-bar';
-	var W = 1260, topY = 36, portH = 32, portGap = 6, nodeH = 74, groupGap = 12;
+	var W = 1260, topY = 36, nodeH = 74, laneGap = 10;
+	var chipH = 19, chipGap = 3, chipTop = 27, chipPad = 6;
 
 	var cols = {
-		port: { x: 14,   w: 218 },
-		gdm:  { x: 278,  w: 160 },
-		ppe:  { x: 480,  w: 214 },
-		bus:  { x: 728,  w: 36  },
-		wed:  { x: 798,  w: 174 },
-		wifi: { x: 1020, w: 226 }
+		port:  { x: 14,   w: 220 },
+		gdm:   { x: 276,  w: 158 },
+		ppe:   { x: 476,  w: 210 },
+		bus:   { x: 714,  w: 34  },
+		wed:   { x: 776,  w: 168 },
+		radio: { x: 972,  w: 26  },
+		wifi:  { x: 1026, w: 220 }
 	};
 
-	/* Rows: a GDM and the ports behind it form one group, so a direct port
-	 * sits level with its GDM and switch ports bracket theirs. A port without
-	 * a GDM node stands alone. */
-	var gdmByKey = {}, groupOf = {}, groups = [];
+	/* Layout rule: every link is a level, straight line. What belongs
+	 * together is contained (the ports of a switch share one card), what is
+	 * shared is a bus (PPE <-> WED, WED <-> radios), and each GDM with its
+	 * ports is one lane. */
+	var gdmByKey = {}, laneOf = {}, lanes = [];
 	gdmStats.forEach(function(g) { gdmByKey[String(g.gdm)] = g; });
-	function gdmGroup(g) {
+	function gdmLane(g) {
 		var key = String(g.gdm);
-		if (!groupOf[key]) {
-			groupOf[key] = { gdm: g, ports: [] };
-			groups.push(groupOf[key]);
+		if (!laneOf[key]) {
+			laneOf[key] = { gdm: g, ports: [] };
+			lanes.push(laneOf[key]);
 		}
-		return groupOf[key];
+		return laneOf[key];
 	}
 	ports.forEach(function(p) {
 		var g = (p.gdm !== null && p.gdm !== undefined) ? gdmByKey[String(p.gdm)] : null;
-		if (g) gdmGroup(g).ports.push(p);
-		else groups.push({ gdm: null, ports: [ p ] });
+		if (g) gdmLane(g).ports.push(p);
+		else lanes.push({ gdm: null, ports: [ p ] });
 	});
-	gdmStats.forEach(gdmGroup);
+	gdmStats.forEach(gdmLane);
 
-	var totalH = 0;
-	groups.forEach(function(gr, i) {
-		var n = gr.ports.length;
-		gr.portsH = n ? n * portH + (n - 1) * portGap : 0;
-		gr.h = Math.max(gr.gdm ? nodeH : portH, gr.portsH);
-		totalH += gr.h + (i ? groupGap : 0);
+	var laneH = nodeH;
+	lanes.forEach(function(ln) {
+		var n = ln.ports.length;
+		ln.isSwitch = n > 1 || (n === 1 && ln.ports[0].kind === 'gsw');
+		ln.cols = n <= 2 ? Math.max(1, n) : n <= 4 ? 2 : 3;
+		ln.rows = n ? Math.ceil(n / ln.cols) : 0;
+		ln.cardH = ln.isSwitch
+			? Math.max(nodeH, chipTop + ln.rows * chipH + (ln.rows - 1) * chipGap + chipPad)
+			: nodeH;
+		laneH = Math.max(laneH, ln.cardH);
 	});
-	var portAreaH = Math.max(244, totalH);
+	var portAreaH = Math.max(244, lanes.length * laneH + Math.max(0, lanes.length - 1) * laneGap);
 	var H = topY + portAreaH + 16;
 
 	function spreadY(count, boxH) {
@@ -1148,44 +1155,17 @@ function topologySvg(opts) {
 		return ys;
 	}
 
-	/* Tops for boxes that want to sit at given centre lines (null: no wish),
-	 * kept in list order and inside the stage; even spread when they cannot. */
-	function placeNear(wants, boxH, gap) {
-		var n = wants.length;
-		var even = spreadY(n, boxH);
-		var ys = wants.map(function(w, i) { return w === null ? even[i] : w - boxH / 2; });
-		var i;
-		for (i = 1; i < n; i++) ys[i] = Math.max(ys[i], ys[i - 1] + boxH + gap);
-		if (n && ys[n - 1] + boxH > topY + portAreaH) {
-			ys[n - 1] = topY + portAreaH - boxH;
-			for (i = n - 2; i >= 0; i--) ys[i] = Math.min(ys[i], ys[i + 1] - boxH - gap);
-		}
-		return (n && ys[0] < topY) ? even : ys;
-	}
-
-	var posPort = {}, posGdm = {}, posPpe = {}, posWed = {}, posWifi = {};
-	var groupY = topY + (portAreaH - totalH) / 2;
-	groups.forEach(function(gr) {
-		var py = groupY + (gr.h - gr.portsH) / 2;
-		gr.ports.forEach(function(p, i) {
-			posPort[String(p.netdev)] = { x: cols.port.x, y: py + i * (portH + portGap), w: cols.port.w, h: portH, obj: p };
-		});
-		if (gr.gdm) posGdm[String(gr.gdm.gdm)] = { x: cols.gdm.x, y: groupY + (gr.h - nodeH) / 2, w: cols.gdm.w, h: nodeH, obj: gr.gdm };
-		groupY += gr.h + groupGap;
-	});
-
-	/* A PPE sits level with the GDM(s) that feed it. */
-	var ppeYs = placeNear(ppeList.map(function(e) {
-		var sum = 0, n = 0;
-		gdmStats.forEach(function(g) {
-			var b = posGdm[String(g.gdm)];
-			if (b && String(g.ppeId) === String(e.id)) { sum += b.y + b.h / 2; n++; }
-		});
-		return n ? sum / n : null;
-	}), nodeH, 10);
+	var laneYs = spreadY(lanes.length, laneH);
+	var ppeYs = spreadY(ppeList.length, nodeH);
 	var wedYs = spreadY(wedList.length, nodeH);
 	var wifiYs = spreadY(Math.max(1, wifiBands.length), nodeH);
 
+	var posGdm = {}, posPpe = {}, posWed = {}, posWifi = {};
+	lanes.forEach(function(ln, i) {
+		ln.mid = laneYs[i] + laneH / 2;
+		if (ln.ports.length) ln.box = { x: cols.port.x, y: ln.mid - ln.cardH / 2, w: cols.port.w, h: ln.cardH };
+		if (ln.gdm) posGdm[String(ln.gdm.gdm)] = { x: cols.gdm.x, y: ln.mid - nodeH / 2, w: cols.gdm.w, h: nodeH, obj: ln.gdm };
+	});
 	ppeList.forEach(function(e, i) { posPpe[String(e.id)] = { x: cols.ppe.x, y: ppeYs[i], w: cols.ppe.w, h: nodeH, obj: e }; });
 	wedList.forEach(function(w, i) { posWed[String(w.id)] = { x: cols.wed.x, y: wedYs[i], w: cols.wed.w, h: nodeH, obj: w }; });
 	wifiBands.forEach(function(b, i) { posWifi[String(b.band)] = { x: cols.wifi.x, y: wifiYs[i], w: cols.wifi.w, h: nodeH, obj: b }; });
@@ -1198,77 +1178,22 @@ function topologySvg(opts) {
 
 	function fx(v) { return String(Math.round(v * 10) / 10); }
 
-	/* Orthogonal polyline with rounded corners through `pts`. */
-	function roundedPath(pts, r) {
-		var p = [];
-		function same(u, v) { return Math.abs(u - v) <= 0.05; }
-		pts.forEach(function(q) {
-			var last = p[p.length - 1], prev = p[p.length - 2];
-			if (last && same(last.x, q.x) && same(last.y, q.y)) return;
-			/* A point on the straight run between its neighbours is no corner. */
-			if (prev && ((same(prev.x, last.x) && same(last.x, q.x)) || (same(prev.y, last.y) && same(last.y, q.y)))) p.pop();
-			p.push(q);
-		});
-		var d = 'M' + fx(p[0].x) + ',' + fx(p[0].y);
-		for (var i = 1; i < p.length - 1; i++) {
-			var a = p[i - 1], b = p[i], c = p[i + 1];
-			var l1 = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
-			var l2 = Math.abs(c.x - b.x) + Math.abs(c.y - b.y);
-			var rr = Math.min(r, l1 / 2, l2 / 2);
-			d += ' L' + fx(b.x + ((a.x - b.x) / l1) * rr) + ',' + fx(b.y + ((a.y - b.y) / l1) * rr) +
-				' Q' + fx(b.x) + ',' + fx(b.y) + ' ' + fx(b.x + ((c.x - b.x) / l2) * rr) + ',' + fx(b.y + ((c.y - b.y) / l2) * rr);
-		}
-		var end = p[p.length - 1];
-		return p.length > 1 ? d + ' L' + fx(end.x) + ',' + fx(end.y) : d;
+	function hline(x1, x2, y) {
+		return 'M' + fx(x1) + ',' + fx(y) + ' L' + fx(x2) + ',' + fx(y);
 	}
 
-	/* Lanes for the links between two columns. Links with the same `key`
-	 * (one source, or one target) share a lane and read as a tree; lanes whose
-	 * vertical spans overlap never coincide. Downward links take the right
-	 * lanes from the top, upward ones the left lanes, which keeps links that
-	 * preserve their order from crossing. Sets `pts` (left to right), `laneX`
-	 * and `branches` on every link. */
-	function routeChannel(list, xa, xb) {
-		var byKey = {}, order = [];
-		list.forEach(function(e) {
-			var g = byKey[e.key];
-			if (!g) {
-				g = byKey[e.key] = { lo: Infinity, hi: -Infinity, dir: 0, n: 0, x: null };
-				order.push(g);
-			}
-			g.n++;
-			g.lo = Math.min(g.lo, e.y1, e.y2);
-			g.hi = Math.max(g.hi, e.y1, e.y2);
-			g.dir += e.y2 - e.y1;
-		});
-		var bent = order.filter(function(g) { return g.hi - g.lo > 0.5; });
-		bent.sort(function(a, b) { return a.lo - b.lo; });
-		var down = [], up = [];
-		bent.forEach(function(g) {
-			var lanes = g.dir >= 0 ? down : up;
-			var li = 0;
-			while (li < lanes.length && lanes[li] > g.lo - 4) li++;
-			lanes[li] = g.hi;
-			g.lane = li;
-			g.isDown = g.dir >= 0;
-		});
-		var span = xb - xa, mid = xa + span / 2;
-		var step = Math.min(9, (span - 20) / Math.max(1, down.length + up.length));
-		var cDown = up.length ? xa + span * 0.66 : mid;
-		var cUp = down.length ? xa + span * 0.34 : mid;
-		bent.forEach(function(g) {
-			g.x = g.isDown
-				? cDown + ((down.length - 1) / 2 - g.lane) * step
-				: cUp - ((up.length - 1) / 2 - g.lane) * step;
-		});
-		list.forEach(function(e) {
-			var g = byKey[e.key];
-			e.laneX = g.x;
-			e.branches = g.n;
-			e.pts = g.x === null
-				? [ { x: xa, y: e.y1 }, { x: xb, y: e.y2 } ]
-				: [ { x: xa, y: e.y1 }, { x: g.x, y: e.y1 }, { x: g.x, y: e.y2 }, { x: xb, y: e.y2 } ];
-		});
+	/* Elbow with rounded corners for the rare link that is not level
+	 * (several GDMs feeding one PPE). */
+	function elbow(x1, y1, x2, y2) {
+		if (Math.abs(y1 - y2) < 0.5) return hline(x1, x2, y1);
+		var mx = (x1 + x2) / 2;
+		var r = Math.min(7, Math.abs(y2 - y1) / 2, Math.abs(x2 - x1) / 4);
+		var sy = y2 > y1 ? r : -r;
+		return 'M' + fx(x1) + ',' + fx(y1) + ' L' + fx(mx - r) + ',' + fx(y1) +
+			' Q' + fx(mx) + ',' + fx(y1) + ' ' + fx(mx) + ',' + fx(y1 + sy) +
+			' L' + fx(mx) + ',' + fx(y2 - sy) +
+			' Q' + fx(mx) + ',' + fx(y2) + ' ' + fx(mx + r) + ',' + fx(y2) +
+			' L' + fx(x2) + ',' + fx(y2);
 	}
 
 	function addDot(x, y, col, dim) {
@@ -1277,251 +1202,276 @@ function topologySvg(opts) {
 		}));
 	}
 
-	/* Filled dot where the branches of a tree meet: lines that merely cross
-	 * carry none. */
-	function addJunction(x, y, col, dim) {
-		svgDots.appendChild(svgEl('circle', {
-			className: 'mtkw-topo-junction', cx: x, cy: y, r: '2.6', fill: col, opacity: dim ? '0.25' : '1'
-		}));
-	}
-
-	/* Links are drawn after all are known: branches of a tree overlap on
-	 * their shared run, so idle ones go below live, failed and highlighted. */
-	var edgeList = [];
 	function addEdge(d, eOpts) {
-		eOpts.d = d;
-		eOpts.seq = edgeList.length;
-		eOpts.rank = (eOpts.related ? 10 : 0) + (eOpts.bypass ? 0 : eOpts.err ? 3 : eOpts.est ? 1 : 2);
-		edgeList.push(eOpts);
+		var cls = 'mtkw-topo-edge';
+		var strokeAttr = null;
+		if (eOpts.bypass) cls += ' is-bypass';
+		else if (eOpts.err) cls += ' is-err';
+		else if (eOpts.wed) { cls += ' is-active'; strokeAttr = 'url(#' + gradWedId + ')'; }
+		else if (eOpts.active) { cls += ' is-active'; strokeAttr = 'url(#' + gradPpeId + ')'; }
+		if (rel) cls += eOpts.related ? ' is-hl' : ' is-dim';
+
+		var pAttrs = { d: d, className: cls };
+		if (eOpts.kind) pAttrs['data-edge'] = eOpts.kind;
+		if (strokeAttr) pAttrs.stroke = strokeAttr;
+		svgEdges.appendChild(svgEl('path', pAttrs));
+
+		if (eOpts.pulse && !eOpts.bypass && !eOpts.err) {
+			var pCls = 'mtkw-topo-pulse' + (eOpts.wed ? ' is-wed' : '');
+			if (rel && !eOpts.related) pCls += ' is-dim';
+			svgPulses.appendChild(svgEl('path', { d: d, className: pCls }));
+		}
 	}
 
-	function flushEdges() {
-		edgeList.sort(function(a, b) { return (a.rank - b.rank) || (a.seq - b.seq); });
-		edgeList.forEach(function(o) {
-			var cls = 'mtkw-topo-edge';
-			var strokeAttr = null;
-			if (o.bypass) cls += ' is-bypass';
-			else if (o.err) cls += ' is-err';
-			else if (o.est) cls += ' is-est';
-			else if (o.wed) { cls += ' is-active'; strokeAttr = 'url(#' + gradWedId + ')'; }
-			else if (o.active) { cls += ' is-active'; strokeAttr = 'url(#' + gradPpeId + ')'; }
-			if (rel) cls += o.related ? ' is-hl' : ' is-dim';
-
-			var pAttrs = { d: o.d, className: cls };
-			if (o.kind) pAttrs['data-edge'] = o.kind;
-			if (strokeAttr) pAttrs.stroke = strokeAttr;
-			svgEdges.appendChild(svgEl('path', pAttrs, o.hint ? [ svgEl('title', null, o.hint) ] : null));
-
-			/* An estimated link claims no traffic: it carries no pulse. `rev`
-			 * marks a path drawn from its shared end, so the beads of all
-			 * branches coincide there and still travel downstream. */
-			if (o.pulse && !o.bypass && !o.err && !o.est) {
-				var pCls = 'mtkw-topo-pulse' + (o.wed ? ' is-wed' : '') + (o.rev ? ' is-rev' : '');
-				if (rel && !o.related) pCls += ' is-dim';
-				svgPulses.appendChild(svgEl('path', { d: o.d, className: pCls }));
-			}
-		});
+	/* A bus is a pill spanning every node that taps it. */
+	function addBus(col, ys, active, dim, label, fill, strokeCol, minH) {
+		var top = Math.max(topY, (ys.length ? Math.min.apply(null, ys) : topY + portAreaH / 2) - 22);
+		var bot = Math.min(H - 12, (ys.length ? Math.max.apply(null, ys) : topY + portAreaH / 2) + 22);
+		if (bot - top < minH) {
+			top = Math.max(topY, Math.min((top + bot) / 2 - minH / 2, H - 12 - minH));
+			bot = top + minH;
+		}
+		var cx = col.x + col.w / 2, cy = (top + bot) / 2;
+		svgBus.appendChild(svgEl('g', { opacity: dim ? '0.26' : '1' }, [
+			svgEl('rect', {
+				x: col.x, y: fx(top), width: col.w, height: fx(bot - top), rx: col.w / 2 - 1,
+				fill: active ? fill : 'var(--mtkw-surface-2)',
+				stroke: active ? strokeCol : 'var(--mtkw-border-strong)',
+				'stroke-opacity': active ? '0.45' : '0.6',
+				'stroke-width': '1.3', 'stroke-dasharray': active ? null : '5 4',
+				filter: 'url(#' + shadowId + ')'
+			}),
+			svgEl('text', {
+				x: cx, y: fx(cy),
+				'text-anchor': 'middle', 'dominant-baseline': 'central',
+				transform: 'rotate(-90 ' + cx + ' ' + fx(cy) + ')',
+				fill: active ? 'var(--mtkw-text)' : 'var(--mtkw-text-muted)',
+				'font-family': 'var(--mtkw-font-mono)', 'font-size': '9.5', 'font-weight': '750', 'letter-spacing': '0.08em'
+			}, label)
+		]));
 	}
 
-	/* Links 1: Port -> GDM. Ports of one GDM merge into a trunk (the switch). */
-	var portTrunkX = cols.port.x + cols.port.w + 16;
-	groups.forEach(function(gr) {
-		if (!gr.gdm || !gr.ports.length) return;
-		var b = posGdm[String(gr.gdm.gdm)];
-		var gy = b.y + b.h / 2;
-		var anyErr = false, anyLive = false, anyRel = false;
-		gr.ports.forEach(function(p) {
-			var a = posPort[String(p.netdev)];
-			var py = a.y + a.h / 2;
-			var isUp = p.carrier === 1;
-			var hasErr = (p.faults || 0) > 0;
-			var isRel = !!(rel && rel.port[String(p.netdev)] && rel.gdm[String(p.gdm)]);
-			var dotCol = hasErr ? 'var(--mtkw-err)' : isUp && hwOn ? 'var(--mtkw-ppe)' : 'var(--mtkw-border-strong)';
-			anyErr = anyErr || hasErr;
-			anyLive = anyLive || (isUp && hwOn);
-			anyRel = anyRel || isRel;
-			addEdge(roundedPath([
-				{ x: b.x, y: gy }, { x: portTrunkX, y: gy }, { x: portTrunkX, y: py }, { x: a.x + a.w, y: py }
-			], 7), { kind: 'port-gdm', active: isUp && hwOn, err: hasErr, bypass: !isUp && !hasErr, pulse: isUp && hwOn, rev: true, related: isRel });
-			addDot(a.x + a.w, py, dotCol, rel && !isRel);
+	/* Links 1: lane ports -> GDM (one level link per lane) */
+	lanes.forEach(function(ln) {
+		if (!ln.gdm || !ln.ports.length) return;
+		var b = posGdm[String(ln.gdm.gdm)];
+		var anyUp = false, anyErr = false, anyRel = false;
+		ln.ports.forEach(function(p) {
+			anyUp = anyUp || p.carrier === 1;
+			anyErr = anyErr || (p.faults || 0) > 0;
+			anyRel = anyRel || !!(rel && rel.port[String(p.netdev)] && rel.gdm[String(p.gdm)]);
 		});
-		var trunkCol = anyErr ? 'var(--mtkw-err)' : anyLive ? 'var(--mtkw-ppe)' : 'var(--mtkw-border-strong)';
-		if (gr.ports.length > 1) addJunction(portTrunkX, gy, trunkCol, rel && !anyRel);
-		addDot(b.x, gy, trunkCol, rel && !anyRel);
+		var live = anyUp && hwOn;
+		var dotCol = anyErr ? 'var(--mtkw-err)' : live ? 'var(--mtkw-ppe)' : 'var(--mtkw-border-strong)';
+		addEdge(hline(ln.box.x + ln.box.w, b.x, ln.mid), { kind: 'port-gdm', active: live, err: anyErr, bypass: !anyUp && !anyErr, pulse: live, related: anyRel });
+		addDot(ln.box.x + ln.box.w, ln.mid, dotCol, rel && !anyRel);
+		addDot(b.x, ln.mid, dotCol, rel && !anyRel);
 	});
 
 	/* Links 2: GDM -> PPE */
-	var gpLinks = [];
 	gdmStats.forEach(function(g) {
 		var a = posGdm[String(g.gdm)];
 		var b = posPpe[String(g.ppeId)];
-		if (a && b) gpLinks.push({ g: g, a: a, b: b, y1: a.y + a.h / 2, y2: b.y + b.h / 2, key: 'p' + g.ppeId });
-	});
-	routeChannel(gpLinks, cols.gdm.x + cols.gdm.w, cols.ppe.x);
-	var gpJoined = {};
-	gpLinks.forEach(function(e) {
-		var g = e.g;
+		if (!a || !b) return;
 		var hasErr = (g.errCount || 0) > 0;
 		var isRel = !!(rel && rel.gdm[String(g.gdm)] && rel.ppe[String(g.ppeId)]);
 		var dotCol = hasErr ? 'var(--mtkw-err)' : hwOn ? 'var(--mtkw-ppe)' : 'var(--mtkw-border-strong)';
-		addEdge(roundedPath(e.pts.slice().reverse(), 7), { kind: 'gdm-ppe', active: hwOn, err: hasErr, bypass: !hwOn && !hasErr, pulse: hwOn, rev: true, related: isRel });
-		addDot(e.a.x + e.a.w, e.y1, dotCol, rel && !isRel);
-		addDot(e.b.x, e.y2, dotCol, rel && !isRel);
-		if (e.branches > 1 && e.laneX !== null && !gpJoined[e.key]) {
-			gpJoined[e.key] = true;
-			addJunction(e.laneX, e.y2, hwOn ? 'var(--mtkw-ppe)' : 'var(--mtkw-border-strong)', !!rel && !rel.ppe[String(g.ppeId)]);
-		}
+		addEdge(elbow(a.x + a.w, a.y + a.h / 2, b.x, b.y + b.h / 2), { kind: 'gdm-ppe', active: hwOn, err: hasErr, bypass: !hwOn && !hasErr, pulse: hwOn, related: isRel });
+		addDot(a.x + a.w, a.y + a.h / 2, dotCol, rel && !isRel);
+		addDot(b.x, b.y + b.h / 2, dotCol, rel && !isRel);
 	});
 
-	/* Offload bus: every PPE reaches every attached WED through it, so both
-	 * sides join it at one point instead of running level with a "partner". */
-	var busH = Math.min(portAreaH, 132);
-	var busTop = topY + (portAreaH - busH) / 2;
-	var busMid = busTop + busH / 2;
-	var busInX = cols.bus.x - 18;
-	var busOutX = cols.bus.x + cols.bus.w + 18;
+	/* Offload bus: any PPE reaches any attached WED through it */
+	var busYs = [];
+	ppeList.forEach(function(e) { busYs.push(posPpe[String(e.id)].y + nodeH / 2); });
+	wedList.forEach(function(w) { busYs.push(posWed[String(w.id)].y + nodeH / 2); });
 	var busActive = hwOn && wedList.some(function(w) { return w.attached; });
 	var busDim = !!(rel && !rel.busActive);
-
-	svgBus.appendChild(svgEl('g', { opacity: busDim ? '0.26' : '1' }, [
-		svgEl('rect', {
-			x: cols.bus.x, y: busTop, width: cols.bus.w, height: busH, rx: 16,
-			fill: busActive ? 'url(#' + gradBusId + ')' : 'var(--mtkw-surface-2)',
-			stroke: busActive ? 'var(--mtkw-ppe)' : 'var(--mtkw-border-strong)',
-			'stroke-opacity': busActive ? '0.45' : '0.6',
-			'stroke-width': '1.3', 'stroke-dasharray': busActive ? null : '5 4',
-			filter: 'url(#' + shadowId + ')'
-		}),
-		svgEl('text', {
-			x: cols.bus.x + cols.bus.w / 2, y: busMid,
-			'text-anchor': 'middle', 'dominant-baseline': 'central',
-			transform: 'rotate(-90 ' + (cols.bus.x + cols.bus.w / 2) + ' ' + fx(busMid) + ')',
-			fill: busActive ? 'var(--mtkw-text)' : 'var(--mtkw-text-muted)',
-			'font-family': 'var(--mtkw-font-mono)', 'font-size': '9.5', 'font-weight': '750', 'letter-spacing': '0.08em'
-		}, labels.busLabel || 'MTK FE ↔ WED')
-	]));
+	addBus(cols.bus, busYs, busActive, busDim, labels.busLabel || 'MTK FE ↔ WED', 'url(#' + gradBusId + ')', 'var(--mtkw-ppe)', 126);
 
 	/* Links 3: PPE -> Bus & Bus -> WED */
-	var ppeLive = false, ppeStale = false;
 	ppeList.forEach(function(e) {
 		var a = posPpe[String(e.id)], y = a.y + a.h / 2;
 		var isRel = !!(rel && rel.ppe[String(e.id)] && rel.busActive);
-		var live = hwOn && e.bound > 0;
-		var dotCol = live && !e.stale ? 'var(--mtkw-ppe)' : (e.stale ? 'var(--mtkw-warn)' : 'var(--mtkw-border-strong)');
-		ppeLive = ppeLive || (live && !e.stale);
-		ppeStale = ppeStale || !!e.stale;
-		addEdge(roundedPath([
-			{ x: cols.bus.x, y: busMid }, { x: busInX, y: busMid }, { x: busInX, y: y }, { x: a.x + a.w, y: y }
-		], 7), { kind: 'ppe-bus', active: live, bypass: !hwOn, pulse: live && !e.stale, rev: true, related: isRel });
+		var dotCol = hwOn && e.bound > 0 && !e.stale ? 'var(--mtkw-ppe)' : (e.stale ? 'var(--mtkw-warn)' : 'var(--mtkw-border-strong)');
+		addEdge(hline(a.x + a.w, cols.bus.x, y), { kind: 'ppe-bus', active: hwOn && e.bound > 0, bypass: !hwOn, pulse: hwOn && e.bound > 0 && !e.stale, related: isRel });
 		addDot(a.x + a.w, y, dotCol, rel && !isRel);
+		addDot(cols.bus.x, y, dotCol, rel && !isRel);
 	});
-	if (ppeList.length) {
-		var busInCol = ppeLive ? 'var(--mtkw-ppe)' : ppeStale ? 'var(--mtkw-warn)' : 'var(--mtkw-border-strong)';
-		if (ppeList.length > 1) addJunction(busInX, busMid, busInCol, busDim);
-		addDot(cols.bus.x, busMid, busInCol, busDim);
-	}
 
-	var wedLive = false;
 	wedList.forEach(function(w) {
 		var b = posWed[String(w.id)], y = b.y + b.h / 2;
 		var isRel = !!(rel && rel.wed[String(w.id)] && rel.busActive);
-		var live = !!w.attached && hwOn;
-		var dotCol = live ? 'var(--mtkw-wed)' : 'var(--mtkw-border-strong)';
-		wedLive = wedLive || live;
-		addEdge(roundedPath([
-			{ x: cols.bus.x + cols.bus.w, y: busMid }, { x: busOutX, y: busMid }, { x: busOutX, y: y }, { x: b.x, y: y }
-		], 7), { kind: 'bus-wed', wed: live, bypass: !live, pulse: live, related: isRel });
+		var dotCol = w.attached && hwOn ? 'var(--mtkw-wed)' : 'var(--mtkw-border-strong)';
+		addEdge(hline(cols.bus.x + cols.bus.w, b.x, y), { kind: 'bus-wed', wed: w.attached && hwOn, bypass: !w.attached || !hwOn, pulse: w.attached && hwOn, related: isRel });
+		addDot(cols.bus.x + cols.bus.w, y, dotCol, rel && !isRel);
 		addDot(b.x, y, dotCol, rel && !isRel);
 	});
-	if (wedList.length) {
-		var busOutCol = wedLive ? 'var(--mtkw-wed)' : 'var(--mtkw-border-strong)';
-		if (wedList.length > 1) addJunction(busOutX, busMid, busOutCol, busDim);
-		addDot(cols.bus.x + cols.bus.w, busMid, busOutCol, busDim);
+
+	/* Radio bus: the mt76 driver. WEDs tap it on one side and the bands they
+	 * serve on the other, so no link has to claim a WED-to-band pairing the
+	 * kernel does not report; the band node names its (estimated) WED. */
+	if (wifiBands.length) {
+		var bandWed = {}, radioYs = [];
+		var anyWedRel = false, anyWifiRel = false;
+		wedList.forEach(function(w) {
+			radioYs.push(posWed[String(w.id)].y + nodeH / 2);
+			anyWedRel = anyWedRel || !!(rel && rel.wed[String(w.id)]);
+		});
+		wifiBands.forEach(function(b) {
+			var wid = resolveBandWedId(b);
+			anyWifiRel = anyWifiRel || !!(rel && rel.wifi[String(b.band)]);
+			if (wid === null || !posWed[String(wid)]) return;
+			bandWed[String(b.band)] = posWed[String(wid)].obj;
+			radioYs.push(posWifi[String(b.band)].y + nodeH / 2);
+		});
+		var radioActive = wedList.some(function(w) { return w.attached; });
+		var radioDim = !!(rel && !(anyWedRel && anyWifiRel));
+		addBus(cols.radio, radioYs, radioActive, radioDim, labels.radioLabel || 'mt76', 'var(--mtkw-wed-tint)', 'var(--mtkw-wed)', 96);
+
+		/* Links 4: WED -> radio bus -> Wi-Fi band */
+		wedList.forEach(function(w) {
+			var a = posWed[String(w.id)], y = a.y + a.h / 2;
+			var isRel = !!(rel && rel.wed[String(w.id)] && anyWifiRel);
+			var dotCol = w.attached ? 'var(--mtkw-wed)' : 'var(--mtkw-border-strong)';
+			addEdge(hline(a.x + a.w, cols.radio.x, y), { kind: 'wed-radio', wed: !!w.attached, bypass: !w.attached, pulse: !!w.attached && hwOn, related: isRel });
+			addDot(a.x + a.w, y, dotCol, rel && !isRel);
+			addDot(cols.radio.x, y, dotCol, rel && !isRel);
+		});
+		wifiBands.forEach(function(b) {
+			var wObj = bandWed[String(b.band)];
+			if (!wObj) return;
+			var c = posWifi[String(b.band)], y = c.y + c.h / 2;
+			var attached = !!wObj.attached;
+			var isRel = !!(rel && rel.wifi[String(b.band)] && rel.wed[String(wObj.id)]);
+			var dotCol = attached ? 'var(--mtkw-wed)' : 'var(--mtkw-border-strong)';
+			addEdge(hline(cols.radio.x + cols.radio.w, c.x, y), { kind: 'wed-wifi', wed: attached, bypass: !attached, pulse: attached && hwOn && (b.stations || 0) > 0, related: isRel });
+			addDot(cols.radio.x + cols.radio.w, y, dotCol, rel && !isRel);
+			addDot(c.x, y, dotCol, rel && !isRel);
+		});
 	}
 
-	/* Links 4: WED -> Wi-Fi. A pairing the kernel does not report is drawn
-	 * dotted and without traffic. */
-	var wwLinks = [];
-	wifiBands.forEach(function(b) {
-		var wid = resolveBandWedId(b);
-		if (wid === null) return;
-		var a = posWed[String(wid)], c = posWifi[String(b.band)];
-		if (a && c) wwLinks.push({ b: b, wid: wid, a: a, c: c, y1: a.y + a.h / 2, y2: c.y + c.h / 2, key: 'w' + wid });
-	});
-	routeChannel(wwLinks, cols.wed.x + cols.wed.w, cols.wifi.x);
-	var wwJoined = {};
-	wwLinks.forEach(function(e) {
-		var wObj = e.a.obj;
-		var attached = !!(wObj && wObj.attached);
-		var est = attached && e.b.estimated === true;
-		var isRel = !!(rel && rel.wed[String(e.wid)] && rel.wifi[String(e.b.band)]);
-		var dotCol = attached ? 'var(--mtkw-wed)' : 'var(--mtkw-border-strong)';
-		addEdge(roundedPath(e.pts, 7), {
-			kind: 'wed-wifi', wed: attached, est: est, bypass: !attached,
-			pulse: attached && hwOn && (e.b.stations || 0) > 0, related: isRel,
-			hint: est ? (labels.estimatedHint || '') : ''
-		});
-		addDot(e.a.x + e.a.w, e.y1, dotCol, rel && !isRel);
-		addDot(e.c.x, e.y2, dotCol, rel && !isRel);
-		if (e.branches > 1 && e.laneX !== null && !wwJoined[e.key]) {
-			wwJoined[e.key] = true;
-			addJunction(e.laneX, e.y1, dotCol, !!rel && !rel.wed[String(e.wid)]);
-		}
-	});
-
-	flushEdges();
-
-	function nodeCard(kind, id, item, box, ariaLabel, topAccentCol, errHalo, children) {
-		var sId = String(id);
+	function nodeClass(kind, sId, err) {
 		var isSel = !!(sel && sel.kind === kind && sel.id === sId);
 		var isRel = !!(rel && rel[kind] && rel[kind][sId]);
-		var cls = 'mtkw-topo-node';
-		if (isSel) cls += ' is-selected';
-		else if (isRel) cls += ' is-related';
-		else if (rel) cls += ' is-dim';
-		if (errHalo) cls += ' is-err';
+		return 'mtkw-topo-node' + (isSel ? ' is-selected' : isRel ? ' is-related' : rel ? ' is-dim' : '') + (err ? ' is-err' : '');
+	}
 
+	/* `chip`: a compact node inside a card (no shadow, accent or halo). */
+	function nodeCard(kind, id, item, box, ariaLabel, topAccentCol, errHalo, children, chip) {
+		var sId = String(id);
 		var parts = [];
-		if (errHalo) {
+		if (errHalo && !chip) {
 			parts.push(svgEl('rect', {
 				className: 'mtkw-coral-halo',
 				x: box.x - 3.5, y: box.y - 3.5, width: box.w + 7, height: box.h + 7, rx: 14.5,
 				fill: 'none', stroke: 'var(--mtkw-err)', 'stroke-width': '2'
 			}));
 		}
-		parts.push(svgEl('rect', { className: 'mtkw-node-bg', x: box.x, y: box.y, width: box.w, height: box.h, rx: 12, filter: 'url(#' + shadowId + ')' }));
-		if (topAccentCol) {
+		parts.push(svgEl('rect', {
+			className: 'mtkw-node-bg', x: fx(box.x), y: fx(box.y), width: fx(box.w), height: fx(box.h),
+			rx: chip ? 7 : 12, filter: chip ? null : 'url(#' + shadowId + ')'
+		}));
+		if (topAccentCol && !chip) {
 			parts.push(svgEl('rect', { x: box.x + 14, y: box.y + 0.5, width: box.w - 28, height: 3, rx: 1.5, fill: topAccentCol }));
 		}
 		svgNodes.appendChild(svgEl('g', {
-			className: cls, role: 'button', tabindex: '0', 'aria-label': ariaLabel || sId,
+			className: nodeClass(kind, sId, errHalo) + (chip ? ' is-chip' : ''),
+			role: 'button', tabindex: '0', 'aria-label': ariaLabel || sId,
 			'data-topo-kind': kind, 'data-topo-id': sId,
 			onClick: function() { onSelect(kind, id, item); },
 			onKeydown: function(ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onSelect(kind, id, item); } }
 		}, parts.concat(children)));
 	}
 
-	/* Col 1: Ports. One line each; colour follows link state like the rest
-	 * of the wired path, the negotiated speed is in the text. */
-	ports.forEach(function(p) {
-		var box = posPort[String(p.netdev)];
+	/* Col 1: Ports. A direct port is a node of its own; the ports of a switch
+	 * are chips inside one card, which is why they need no links. Colour
+	 * follows link state like the rest of the wired path. */
+	function portState(p) {
 		var spd = portSpeedTone(p);
 		var errCnt = p.faults !== undefined ? p.faults : spd.faults;
 		var isUp = isPortUp(p);
-		var media = resolvePortMedia(p);
-		var glyph = media === 'sfp' ? 'sfp' : media === 'rj45' ? 'rj45' : 'port';
-		var col = errCnt > 0 ? 'var(--mtkw-err)' : isUp ? 'var(--mtkw-ppe)' : 'var(--mtkw-text-muted)';
-		var tint = errCnt > 0 ? 'var(--mtkw-err-tint)' : isUp ? 'var(--mtkw-ppe-tint)' : 'var(--mtkw-surface-2)';
-		var base = box.y + box.h / 2 + 4;
+		return {
+			errCnt: errCnt,
+			isUp: isUp,
+			col: errCnt > 0 ? 'var(--mtkw-err)' : isUp ? 'var(--mtkw-ppe)' : 'var(--mtkw-text-muted)',
+			tint: errCnt > 0 ? 'var(--mtkw-err-tint)' : isUp ? 'var(--mtkw-ppe-tint)' : 'var(--mtkw-surface-2)',
+			role: p.roleText !== undefined ? p.roleText : (p.role === 'wan' ? 'WAN' : p.role ? 'LAN' : ''),
+			isWan: p.role === 'wan'
+		};
+	}
 
-		nodeCard('port', p.netdev, p, box, p.ariaLabel || p.netdev, (isUp || errCnt > 0) ? col : null, errCnt > 0, [
-			svgIconBadge(glyph, box.x + 17, box.y + box.h / 2, tint, col),
-			svgEl('text', { x: box.x + 33, y: base }, [
-				svgEl('tspan', { className: 'mtkw-node-title' }, p.title || p.netdev),
-				p.subLeft ? svgEl('tspan', { className: 'mtkw-node-mono', dx: '7' }, p.subLeft) : null
-			]),
-			svgEl('text', { x: box.x + box.w - 10, y: base, 'text-anchor': 'end', className: 'mtkw-node-mono', fill: errCnt > 0 ? 'var(--mtkw-err)' : 'var(--mtkw-text-muted)' }, p.subRight || '')
-		]);
+	function rateText(mbps, isUp) {
+		if (!isUp) return '—';
+		mbps = Number(mbps) || 0;
+		return '↕ ' + (mbps >= 1000 ? (mbps / 1000).toFixed(2) + ' Gbps' : mbps >= 10 ? Math.round(mbps) + ' Mbps' : mbps.toFixed(1) + ' Mbps');
+	}
+
+	lanes.forEach(function(ln) {
+		if (!ln.ports.length) return;
+		var box = ln.box;
+
+		if (!ln.isSwitch) {
+			var p = ln.ports[0];
+			var ps = portState(p);
+			var media = resolvePortMedia(p);
+			nodeCard('port', p.netdev, p, box, p.ariaLabel || p.netdev, (ps.isUp || ps.errCnt > 0) ? ps.col : null, ps.errCnt > 0, [
+				svgIconBadge(media === 'sfp' ? 'sfp' : media === 'rj45' ? 'rj45' : 'port', box.x + 21, box.y + 22, ps.tint, ps.col),
+				svgEl('text', { x: box.x + 37, y: box.y + 22, className: 'mtkw-node-title' }, p.title || p.netdev),
+				svgEl('text', { x: box.x + box.w - 11, y: box.y + 22, 'text-anchor': 'end', className: 'mtkw-node-mono', fill: ps.isWan ? 'var(--mtkw-primary)' : 'var(--mtkw-text-muted)', 'font-weight': '700' }, ps.role),
+				svgEl('text', { x: box.x + 12, y: box.y + 45, className: 'mtkw-node-mono' }, p.speedText || ''),
+				svgEl('text', { x: box.x + box.w - 11, y: box.y + 45, 'text-anchor': 'end', className: 'mtkw-node-mono', fill: 'var(--mtkw-err)', 'font-weight': '700' }, ps.errCnt > 0 ? (p.errText || '') : ''),
+				svgEl('text', { x: box.x + 12, y: box.y + 62, className: 'mtkw-node-mono' }, rateText(p.rateMbps, ps.isUp))
+			]);
+			return;
+		}
+
+		var anyUp = false, anyErr = false, anyRel = false, sum = 0;
+		ln.ports.forEach(function(p) {
+			var ps = portState(p);
+			anyUp = anyUp || ps.isUp;
+			anyErr = anyErr || ps.errCnt > 0;
+			anyRel = anyRel || !!(rel && rel.port[String(p.netdev)]);
+			if (ps.isUp) sum += Number(p.rateMbps) || 0;
+		});
+		var gCol = anyErr ? 'var(--mtkw-err)' : anyUp ? 'var(--mtkw-ppe)' : 'var(--mtkw-text-muted)';
+		var gTint = anyErr ? 'var(--mtkw-err-tint)' : anyUp ? 'var(--mtkw-ppe-tint)' : 'var(--mtkw-surface-2)';
+		svgNodes.appendChild(svgEl('g', { className: 'mtkw-topo-group' + (rel && !anyRel ? ' is-dim' : '') }, [
+			svgEl('rect', { className: 'mtkw-group-bg', x: box.x, y: fx(box.y), width: box.w, height: fx(box.h), rx: 12, filter: 'url(#' + shadowId + ')' }),
+			(anyUp || anyErr) ? svgEl('rect', { x: box.x + 14, y: fx(box.y + 0.5), width: box.w - 28, height: 3, rx: 1.5, fill: gCol }) : null,
+			svgIconBadge('port', box.x + 19, box.y + 15, gTint, gCol),
+			svgEl('text', { x: box.x + 34, y: fx(box.y + 19), className: 'mtkw-node-title' }, labels.switchLabel || 'Switch'),
+			svgEl('text', { x: box.x + box.w - 11, y: fx(box.y + 19), 'text-anchor': 'end', className: 'mtkw-node-mono' }, rateText(sum, anyUp))
+		]));
+
+		var gridH = box.h - chipTop - chipPad;
+		var ch = (gridH - (ln.rows - 1) * chipGap) / ln.rows;
+		var cw = (box.w - 16 - (ln.cols - 1) * 4) / ln.cols;
+		ln.ports.forEach(function(p, i) {
+			var ps = portState(p);
+			var cb = {
+				x: box.x + 8 + (i % ln.cols) * (cw + 4),
+				y: box.y + chipTop + Math.floor(i / ln.cols) * (ch + chipGap),
+				w: cw, h: ch
+			};
+			var twoLine = ch >= 34;
+			var base = twoLine ? cb.y + 16 : cb.y + ch / 2 + 3.6;
+			var dotAttrs = { cx: fx(cb.x + 10), cy: fx(base - 3.6), r: '3' };
+			if (ps.isUp || ps.errCnt > 0) dotAttrs.fill = ps.col;
+			else { dotAttrs.fill = 'none'; dotAttrs.stroke = 'var(--mtkw-border-strong)'; dotAttrs['stroke-width'] = '1.4'; }
+			var showRole = ps.role && (twoLine || (ps.isWan && cw >= 95));
+			nodeCard('port', p.netdev, p, cb, p.ariaLabel || p.netdev, null, ps.errCnt > 0, [
+				svgEl('circle', dotAttrs),
+				svgEl('text', { x: fx(cb.x + 18), y: fx(base) }, [
+					svgEl('tspan', { className: 'mtkw-chip-name' }, p.title || p.netdev),
+					(showRole && !twoLine) ? svgEl('tspan', { className: 'mtkw-node-mono', dx: '5', fill: 'var(--mtkw-primary)', 'font-weight': '700' }, ps.role) : null
+				]),
+				twoLine
+					? svgEl('text', { x: fx(cb.x + cw - 7), y: fx(base), 'text-anchor': 'end', className: 'mtkw-node-mono', fill: ps.isWan ? 'var(--mtkw-primary)' : 'var(--mtkw-text-muted)', 'font-weight': '700' }, ps.role)
+					: svgEl('text', { x: fx(cb.x + cw - 7), y: fx(base), 'text-anchor': 'end', className: 'mtkw-node-mono' }, p.chipText || ''),
+				twoLine ? svgEl('text', { x: fx(cb.x + 18), y: fx(base + 15), className: 'mtkw-node-mono' }, p.speedText || p.chipText || '') : null
+			], true);
+		});
 	});
 
 	/* Col 2: GDMs */
@@ -1616,7 +1566,11 @@ function topologySvg(opts) {
 
 			nodeCard('wifi', b.band, b, box, b.ariaLabel || info.full, acc, false, [
 				svgIconBadge('wifi', box.x + 21, box.y + 22, bTint, bCol),
-				svgEl('text', { x: box.x + 37, y: box.y + 22, className: 'mtkw-node-title' }, b.label || info.full),
+				svgEl('text', { x: box.x + 37, y: box.y + 22 }, [
+					svgEl('tspan', { className: 'mtkw-node-title' }, b.label || info.full),
+					b.wedTag ? svgEl('tspan', { className: 'mtkw-node-mono', dx: '7' }, b.wedTag) : null
+				]),
+				(b.wedTag && b.wedHint) ? svgEl('title', null, b.wedHint) : null,
 				svgEl('text', { x: box.x + box.w - 11, y: box.y + 22, 'text-anchor': 'end', className: 'mtkw-node-mono' }, b.linksText || ''),
 				svgEl('text', { x: box.x + 12, y: box.y + 45, className: 'mtkw-node-mono' }, b.airtimeText || ''),
 				svgEl('text', { x: box.x + box.w - 11, y: box.y + 45, 'text-anchor': 'end', className: 'mtkw-node-mono', fill: qCol, 'font-weight': '700' }, b.qualityText || ''),

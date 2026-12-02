@@ -3093,25 +3093,20 @@ return view.extend({
 				var errCnt = portFaultCount(p);
 				var isUp = p.carrier === 1;
 				var rate = app.portRates[p.netdev] || { rx_mbps: 0, tx_mbps: 0 };
-				var sumM = (rate.rx_mbps || 0) + (rate.tx_mbps || 0);
 				var linkTag = speedTag(p.speed_mbps);
-				/* One line: netdev, role and negotiated speed, then live RX + TX
-				 * throughput with its unit so it cannot be read as a link speed. */
-				var subL = (p.role === 'wan' ? 'WAN' : 'LAN') + ' · ' + (isUp ? (linkTag || _('Link up')) : _('Link down'));
-				var subR = errCnt > 0 ? _('%d err').format(errCnt)
-					: !isUp ? ''
-						: sumM >= 1000 ? (sumM / 1000).toFixed(2) + ' Gbps'
-							: sumM >= 10 ? Math.round(sumM) + ' Mbps'
-								: sumM.toFixed(1) + ' Mbps';
+				var speedTxt = isUp ? (linkTag || _('Link up')) : _('Link down');
 				return Object.assign({}, p, {
 					faults: errCnt,
 					media: portMedia(p),
 					title: p.netdev,
-					subLeft: subL,
-					subRight: subR,
+					roleText: p.role === 'wan' ? 'WAN' : 'LAN',
+					speedText: speedTxt,
+					chipText: isUp ? (linkTag || '•') : '—',
+					errText: errCnt > 0 ? _('%d err').format(errCnt) : '',
+					rateMbps: (rate.rx_mbps || 0) + (rate.tx_mbps || 0),
 					mobileTitle: portName(p),
 					mobileSub: isUp ? (spd.label + ' → ' + gdmLabel(p.gdm)) : _('Link down'),
-					ariaLabel: portName(p) + ' ' + subL
+					ariaLabel: portName(p) + ' ' + speedTxt
 				});
 			});
 
@@ -3179,6 +3174,12 @@ return view.extend({
 			});
 
 			var wedMapTopo = resolveWedBandMap(weds, bands);
+			/* The band names the WED that offloads it; "~" marks an estimate. */
+			function bandWedTag(wid) {
+				if (wid === undefined || wid === null) return '';
+				var w = weds.filter(function(x) { return String(x.id) === String(wid); })[0];
+				return (w && w.attached) ? ((wedMapTopo.estimated ? '~' : '') + 'WED' + w.id) : '';
+			}
 			var topoBands = bands.map(function(b) {
 				var info = aui.BANDS[b.band] || { full: _('Band') + ' ' + b.band };
 				var q = wifiBandQuality(b);
@@ -3187,7 +3188,8 @@ return view.extend({
 				var mappedWed = wedMapTopo.bandToWed[b.band];
 				return Object.assign({}, b, {
 					wedId: (mappedWed === undefined || mappedWed === null) ? null : mappedWed,
-					estimated: !!wedMapTopo.estimated,
+					wedTag: bandWedTag(mappedWed),
+					wedHint: wedMapTopo.estimated ? _('Band-to-WED pairing is estimated on multi-WED hardware.') : '',
 					label: info.full,
 					linksText: _('%d links').format(b.stations || 0),
 					airtimeText: _('Airtime') + ' ' + effTxt,
@@ -3213,9 +3215,7 @@ return view.extend({
 					: topoNoAp ? _('Wired offload only')
 						: wf.error ? _(wf.error) : _('Wired offload only');
 
-			var topoEstimated = !!wedMapTopo.estimated && topoBands.some(function(b) {
-				return b.wedId !== null && weds.some(function(w) { return w.attached && String(w.id) === String(b.wedId); });
-			});
+			var topoEstimated = topoBands.some(function(b) { return b.wedTag.charAt(0) === '~'; });
 			var legend = E('div', { 'class': 'mtkw-fp-legend' }, [
 				E('span', { 'class': 'mtkw-fp-leg-item' }, [ E('span', { 'class': 'mtkw-dot', 'data-tone': 'ppe' }), 'Ethernet · PPE' ]),
 				E('span', { 'class': 'mtkw-fp-leg-item' }, [ E('span', { 'class': 'mtkw-dot', 'data-tone': 'wed' }), 'WED · Wi-Fi' ]),
@@ -3224,7 +3224,7 @@ return view.extend({
 				topoEstimated ? E('span', {
 					'class': 'mtkw-fp-leg-item',
 					'title': _('Band-to-WED pairing is estimated on multi-WED hardware.')
-				}, [ E('span', { 'class': 'mtkw-leg-line is-est' }), _('Estimated') ]) : null
+				}, [ E('span', { 'class': 'mtkw-mono mtkw-fw-700' }, '~'), _('Estimated') ]) : null
 			]);
 
 			var topoFolded = isFolded('datapath');
@@ -3252,7 +3252,8 @@ return view.extend({
 					mColWedWifi: '04 WED & 05 Wi-Fi',
 					emptyWifiTitle: topoEmptyWifiTitle,
 					emptyWifiSub: topoEmptyWifiSub,
-					estimatedHint: _('Band-to-WED pairing is estimated on multi-WED hardware.')
+					switchLabel: _('Switch'),
+					radioLabel: (st.wed_param && st.wed_param.module) || 'mt76'
 				},
 				onSelectNode: function(kind, id) { handleSelectNode(kind, id); }
 			});
