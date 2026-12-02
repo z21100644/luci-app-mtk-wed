@@ -179,6 +179,11 @@ function createEnv(opts = {}) {
 			return false;
 		}
 		get childNodes() { return this.children; }
+		get nextSibling() {
+			if (!this.parentNode) return null;
+			const sibs = this.parentNode.children;
+			return sibs[sibs.indexOf(this) + 1] || null;
+		}
 		get id() { return this.attrs.id || ''; }
 		set id(v) { this.attrs.id = String(v); }
 		get value() {
@@ -238,6 +243,14 @@ function createEnv(opts = {}) {
 			if (i >= 0) { this.children.splice(i, 1); ch.parentNode = null; }
 			return ch;
 		}
+		insertBefore(n, ref) {
+			if (!ref) return this.appendChild(n);
+			if (n.parentNode) n.parentNode.removeChild(n);
+			const i = this.children.indexOf(ref);
+			n.parentNode = this;
+			this.children.splice(i < 0 ? this.children.length : i, 0, n);
+			return n;
+		}
 		replaceChild(n, o) {
 			const i = this.children.indexOf(o);
 			if (i >= 0) {
@@ -258,6 +271,18 @@ function createEnv(opts = {}) {
 			cp.attrs = Object.assign({}, this.attrs);
 			this.children.forEach(c => cp.appendChild(c.cloneNode(true)));
 			return cp;
+		}
+		/* Like the DOM: attributes, reflected state and descendants; listeners
+		 * and live form values are not part of node equality. */
+		isEqualNode(other) {
+			if (!other || this.tagName !== other.tagName) return false;
+			if (this.tagName === '#text') return this._text === other._text;
+			const ka = Object.keys(this.attrs).sort(), kb = Object.keys(other.attrs).sort();
+			if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i] || this.attrs[k] !== other.attrs[k])) return false;
+			if (this.hidden !== other.hidden || this.disabled !== other.disabled) return false;
+			if (JSON.stringify(this.style) !== JSON.stringify(other.style)) return false;
+			if (this.children.length !== other.children.length) return false;
+			return this.children.every((c, i) => c.isEqualNode(other.children[i]));
 		}
 		contains(other) {
 			let cur = other;
@@ -1085,5 +1110,174 @@ describe('4. Core frontend regressions (flowState, handleApplyCpu, read-only ACL
 			assert.doesNotThrow(() => new vm.Script(`(function() {\n${minified}\n})()`, { filename: name + '.min.js' }), `${name} must compile cleanly after Crockford jsmin`);
 		}
 		assert.equal(/\.style\b/.test(STATUS_SRC), false, 'status.js must have zero .style mutations');
+	});
+});
+
+/* ── 5. Render Budget: View-Aware Sampling, Region Reuse & Focus ─────────── */
+
+describe('5. View-aware sampling, region reuse & focus continuity', () => {
+	const emptyPpe = () => ({ available: true, total: 0, bound: 0, unbound: 0, fin: 0, ipv4: 0, ipv6: 0, matched: 0, page: 0, sample_age: 0, ppe: [{ id: 0, bound: 0, total: 0 }], entries: [] });
+
+	async function mount(env) {
+		await env.viewObj.load();
+		const page = env.viewObj.render();
+		env.body.appendChild(page);
+		await flushAsync(60);
+		return page;
+	}
+
+	it('samples hidden datasets at the slow cadence and catches up when a view reveals them', async (t) => {
+		const calls = { getStatus: 0, getPorts: 0, getMacStats: 0, getWifiStats: 0, getPpeEntries: 0 };
+		const optional = () => [calls.getPorts, calls.getMacStats, calls.getWifiStats];
+		const env = createEnv({
+			localStorage: { 'luci-app-mtk-wed.view': 'offload' },
+			rpc: {
+				getStatus: () => { calls.getStatus++; return makeBaseStatus(); },
+				getPorts: () => { calls.getPorts++; return makeBasePorts(); },
+				getMacStats: () => { calls.getMacStats++; return { available: true, macs: [] }; },
+				getWifiStats: () => { calls.getWifiStats++; return { available: false, has_wifi: false }; },
+				getPpeEntries: () => { calls.getPpeEntries++; return emptyPpe(); }
+			}
+		});
+		t.after(() => env.cleanup());
+		const page = await mount(env);
+		const statusPoll = env.polls.find(p => p.sec === 5);
+		const ppePoll = env.polls.find(p => p.sec !== 5);
+
+		/* The first sample fills every dataset: header pills and tab dots need them */
+		assert.deepEqual(optional(), [1, 1, 1]);
+		assert.equal(calls.getPpeEntries, 1);
+
+		/* Hardware Offload shows CPU and switches only: getStatus alone is polled */
+		const status0 = calls.getStatus;
+		for (let i = 0; i < 2; i++) {
+			env.advanceTime(5000);
+			await statusPoll.fn();
+			await ppePoll.fn();
+			await flushAsync();
+		}
+		assert.equal(calls.getStatus, status0 + 2);
+		assert.deepEqual(optional(), [1, 1, 1], 'hidden datasets are not sampled every tick');
+		assert.equal(calls.getPpeEntries, 1, 'PPE scan is skipped while no card shows it');
+
+		/* ...but they are refreshed at the slow cadence so alert dots stay honest */
+		env.advanceTime(20000);
+		await statusPoll.fn();
+		await ppePoll.fn();
+		await flushAsync();
+		assert.deepEqual(optional(), [2, 2, 2]);
+		assert.equal(calls.getPpeEntries, 2);
+
+		/* Switching to Overview reveals data older than one tick (and a PPE
+		 * snapshot older than its interval): both are fetched at once */
+		env.advanceTime(15000);
+		await statusPoll.fn();
+		await flushAsync();
+		assert.deepEqual(optional(), [2, 2, 2]);
+		page.querySelector('[data-tab="overview"]').click();
+		await flushAsync();
+		assert.deepEqual(optional(), [3, 3, 3]);
+		assert.equal(calls.getPpeEntries, 3);
+
+		/* Overview shows all of it: every tick samples every dataset again */
+		env.advanceTime(5000);
+		await statusPoll.fn();
+		await flushAsync();
+		assert.deepEqual(optional(), [4, 4, 4]);
+	});
+
+	it('keeps unchanged regions across polls and moves focus to a rebuilt control', async (t) => {
+		let eth1Up = true;
+		const env = createEnv({
+			localStorage: { 'luci-app-mtk-wed.view': 'ports' },
+			rpc: {
+				getStatus: () => makeBaseStatus(),
+				getPorts: () => {
+					const pt = makeBasePorts();
+					if (!eth1Up) { pt.ports[0].carrier = 0; pt.ports[0].speed_mbps = null; }
+					return pt;
+				},
+				getMacStats: () => ({ available: true, macs: [] }),
+				getWifiStats: () => ({ available: false, has_wifi: false }),
+				getPpeEntries: () => emptyPpe()
+			}
+		});
+		t.after(() => env.cleanup());
+		const page = await mount(env);
+		const statusPoll = env.polls.find(p => p.sec === 5);
+
+		const faceplate = page.querySelector('#mtkw-sec-faceplate');
+		const pauseBtn = page.querySelector('#mtkw-btn-pause');
+		const clock0 = page.querySelector('#mtkw-live-clock').textContent;
+		pauseBtn.focus();
+
+		/* Same data, later clock: nothing is rebuilt, only the clock text moves */
+		env.advanceTime(5000);
+		await statusPoll.fn();
+		await flushAsync();
+		assert.equal(page.querySelector('#mtkw-sec-faceplate'), faceplate, 'unchanged card keeps its node');
+		assert.equal(page.querySelector('#mtkw-btn-pause'), pauseBtn, 'unchanged header keeps its controls');
+		assert.equal(env.doc.activeElement, pauseBtn);
+		assert.notEqual(page.querySelector('#mtkw-live-clock').textContent, clock0);
+
+		/* A link change rebuilds the faceplate: focus follows the same port bay */
+		const bay = page.querySelector('[data-port-bay="eth1"]');
+		bay.focus();
+		eth1Up = false;
+		env.advanceTime(5000);
+		await statusPoll.fn();
+		await flushAsync();
+		const nextBay = page.querySelector('[data-port-bay="eth1"]');
+		assert.notEqual(page.querySelector('#mtkw-sec-faceplate'), faceplate, 'changed card is rebuilt');
+		assert.notEqual(nextBay, bay);
+		assert.equal(env.doc.activeElement, nextBay, 'focus moves to the rebuilt port bay');
+		assert.equal(page.querySelector('#mtkw-btn-pause'), pauseBtn, 'header is still untouched');
+	});
+
+	it('builds no body for folded cards and drives the tab rail from the keyboard', async (t) => {
+		const env = createEnv({
+			localStorage: {
+				'luci-app-mtk-wed.view': 'overview',
+				'luci-app-mtk-wed.folded': JSON.stringify([ 'datapath' ])
+			},
+			rpc: {
+				getStatus: () => makeBaseStatus(),
+				getPorts: () => makeBasePorts(),
+				getMacStats: () => ({ available: true, macs: [] }),
+				getWifiStats: () => ({ available: false, has_wifi: false }),
+				getPpeEntries: () => emptyPpe()
+			}
+		});
+		t.after(() => env.cleanup());
+		const page = await mount(env);
+
+		const folded = page.querySelector('#mtkw-sec-datapath');
+		assert.equal(folded.getAttribute('data-collapsed'), 'true');
+		assert.equal(folded.querySelector('.mtkw-card-body').children.length, 0, 'folded card has an empty body');
+		assert.equal(page.querySelector('.mtkw-topo-svg'), null, 'topology SVG is not built while folded');
+
+		folded.querySelector('.mtkw-card-toggle').click();
+		const expanded = page.querySelector('#mtkw-sec-datapath');
+		assert.equal(expanded.getAttribute('data-collapsed'), 'false');
+		assert.ok(page.querySelector('.mtkw-topo-svg'), 'expanding builds the topology from current state');
+
+		/* Roving tabindex: only the selected tab is in the Tab order */
+		const tabIndexes = () => page.querySelectorAll('[role="tab"]')
+			.filter(n => n.classList.contains('mtkw-seg-btn'))
+			.map(n => n.getAttribute('data-tab') + ':' + n.getAttribute('tabindex')).join(' ');
+		assert.equal(tabIndexes(), 'overview:0 ports:-1 offload:-1 flows:-1');
+		assert.equal(page.querySelector('#mtkw-workspace').getAttribute('role'), 'tabpanel');
+
+		const overviewTab = page.querySelector('[data-tab="overview"]');
+		overviewTab.focus();
+		overviewTab.dispatch('keydown', { key: 'ArrowRight' });
+		assert.equal(tabIndexes(), 'overview:-1 ports:0 offload:-1 flows:-1');
+		assert.equal(env.doc.activeElement, page.querySelector('[data-tab="ports"]'));
+		assert.ok(page.querySelector('#mtkw-sec-ports'), 'ArrowRight activates the next view');
+
+		page.querySelector('[data-tab="ports"]').dispatch('keydown', { key: 'End' });
+		assert.equal(env.doc.activeElement.getAttribute('data-tab'), 'flows');
+		env.doc.activeElement.dispatch('keydown', { key: 'ArrowRight' });
+		assert.equal(env.doc.activeElement.getAttribute('data-tab'), 'overview', 'arrows wrap around the rail');
 	});
 });

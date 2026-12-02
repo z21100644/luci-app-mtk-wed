@@ -15,6 +15,8 @@
  *   Argon dark.css leaves it light (#f4f5f7) on a #1e1e1e dark canvas.
  * - Dark tokens activate via `:root[data-mtkw-dark="1"] .mtkw-page` and
  *   `.mtkw-page.mtkw-dark`, synced at runtime by ui.js luminance probing.
+ * - Materials (surface gradients, brushed-metal grain, blueprint dot grid,
+ *   LED glow) are pure CSS gradients and filters driven by tokens: no images.
  * - Zero embedded data URIs, zero modern parent-combinator selectors, explicit
  *   top/right/bottom/left positioning, fixed width + max-width calc fallbacks,
  *   and standalone focus-visible rules for older browsers.
@@ -99,6 +101,22 @@
 	--mtkw-arc-filter: none;
 	--mtkw-toast-bg: #0f172a;
 	--mtkw-toast-fg: #f8fafc;
+
+	/* Luminous Materials: Layered Surfaces, Specular Edges, Grain & Motion */
+	--mtkw-card-bg: linear-gradient(180deg, #ffffff 0%, #fafcfe 100%);
+	--mtkw-card-edge: inset 0 1px 0 rgba(255,255,255,.95);
+	--mtkw-thumb-bg: linear-gradient(180deg, #ffffff, #f0f5fc);
+	--mtkw-thumb-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(15,23,42,.10), 0 5px 12px -5px rgba(29,78,216,.30);
+	--mtkw-btn-edge: inset 0 1px 0 rgba(255,255,255,.90);
+	--mtkw-metal-grain: repeating-linear-gradient(90deg, rgba(15,23,42,.030) 0, rgba(15,23,42,.030) 1px, rgba(255,255,255,0) 1px, rgba(255,255,255,0) 3px);
+	--mtkw-recess: inset 0 2px 4px rgba(15,23,42,.09), inset 0 -1px 0 rgba(255,255,255,.75);
+	--mtkw-jack-shadow: drop-shadow(0 1.5px 1.5px rgba(15,23,42,.20));
+	--mtkw-grid-dot: rgba(15,23,42,.085);
+	--mtkw-drawer-sheen: linear-gradient(180deg, rgba(255,255,255,.60), rgba(255,255,255,0) 150px);
+	--mtkw-knob-bg: linear-gradient(180deg, #ffffff, #e9eef5);
+	--mtkw-skeleton-hi: rgba(255,255,255,.80);
+	--mtkw-topo-shadow-opacity: .07;
+	--mtkw-ease-out: cubic-bezier(.22,1,.36,1);
 
 	/* Spatial Geometry & Typography Scale */
 	--mtkw-r-card: 18px;
@@ -192,6 +210,20 @@
 	--mtkw-arc-filter: drop-shadow(0 0 6px rgba(56,189,248,.24));
 	--mtkw-toast-bg: #f1f5f9;
 	--mtkw-toast-fg: #0f172a;
+
+	--mtkw-card-bg: linear-gradient(180deg, #262f40 0%, #20283a 100%);
+	--mtkw-card-edge: inset 0 1px 0 rgba(255,255,255,.05);
+	--mtkw-thumb-bg: linear-gradient(180deg, #3b4b68, #303e58);
+	--mtkw-thumb-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 1px 2px rgba(0,0,0,.40), 0 6px 14px -6px rgba(56,189,248,.42);
+	--mtkw-btn-edge: inset 0 1px 0 rgba(255,255,255,.09);
+	--mtkw-metal-grain: repeating-linear-gradient(90deg, rgba(255,255,255,.030) 0, rgba(255,255,255,.030) 1px, rgba(255,255,255,0) 1px, rgba(255,255,255,0) 3px);
+	--mtkw-recess: inset 0 2px 5px rgba(0,0,0,.42), inset 0 -1px 0 rgba(255,255,255,.05);
+	--mtkw-jack-shadow: drop-shadow(0 1.5px 2px rgba(0,0,0,.55));
+	--mtkw-grid-dot: rgba(226,238,255,.075);
+	--mtkw-drawer-sheen: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,0) 150px);
+	--mtkw-knob-bg: linear-gradient(180deg, #ffffff, #dbe4f0);
+	--mtkw-skeleton-hi: rgba(226,238,255,.10);
+	--mtkw-topo-shadow-opacity: .38;
 }
 
 /* Offscreen clipboard textarea mounted briefly on document.body */
@@ -787,6 +819,95 @@
 .mtkw-page .mtkw-mcard-new { color: var(--mtkw-text-muted); margin-top: 2px; }
 .mtkw-page .mtkw-mcard-cta { color: var(--mtkw-primary); font-weight: 700; }
 
+/* ── Luminous Material Layer: Surfaces, Tactility, Motion & Render Budget ── */
+/* Layered card surfaces with a specular top edge */
+.mtkw-page .mtkw-card,
+.mtkw-page .mtkw-gauge-card { background: var(--mtkw-card-bg); box-shadow: var(--mtkw-card-edge), var(--mtkw-shadow-card); transition: border-color .18s ease, box-shadow .18s ease, transform .18s var(--mtkw-ease-out); }
+.mtkw-page .mtkw-card:hover { border-color: var(--mtkw-border-mid); }
+.mtkw-page .mtkw-card.is-flash { box-shadow: 0 0 0 2px var(--mtkw-primary), var(--mtkw-shadow-hover); }
+.mtkw-page .mtkw-gauge-card:hover { box-shadow: var(--mtkw-card-edge), var(--mtkw-shadow-hover); transform: translateY(-1px); }
+.mtkw-page .mtkw-sec-divider::after { background: linear-gradient(90deg, var(--mtkw-border-strong), transparent); }
+
+/* Gauge tiles glow softly in the tone of their reading */
+.mtkw-page .mtkw-gauge-card[data-tone="ppe"] { background-image: radial-gradient(120% 64% at 50% 0%, var(--mtkw-ppe-tint), transparent 72%), var(--mtkw-card-bg); }
+.mtkw-page .mtkw-gauge-card[data-tone="wed"],
+.mtkw-page .mtkw-gauge-card[data-tone="ok"] { background-image: radial-gradient(120% 64% at 50% 0%, var(--mtkw-wed-tint), transparent 72%), var(--mtkw-card-bg); }
+.mtkw-page .mtkw-gauge-card[data-tone="warn"] { background-image: radial-gradient(120% 64% at 50% 0%, var(--mtkw-warn-tint), transparent 72%), var(--mtkw-card-bg); }
+.mtkw-page .mtkw-gauge-card[data-tone="err"] { background-image: radial-gradient(120% 64% at 50% 0%, var(--mtkw-err-tint), transparent 72%), var(--mtkw-card-bg); border-color: var(--mtkw-err-line); }
+
+/* Hero emblem, segmented thumb and tactile controls */
+.mtkw-page .mtkw-emblem { background: linear-gradient(145deg, var(--mtkw-ppe-tint), var(--mtkw-primary-tint)), var(--mtkw-card-bg); box-shadow: var(--mtkw-card-edge), var(--mtkw-shadow-card); }
+.mtkw-page .mtkw-live-cluster,
+.mtkw-page .mtkw-all-toggle { background: var(--mtkw-card-bg); box-shadow: var(--mtkw-card-edge), var(--mtkw-shadow-card); }
+.mtkw-page .mtkw-seg-rail { background: var(--mtkw-surface-2); border-color: var(--mtkw-border-mid); box-shadow: var(--mtkw-recess); }
+.mtkw-page .mtkw-seg-btn { transition: background-color .18s ease, color .18s ease, box-shadow .2s var(--mtkw-ease-out), transform .12s ease; }
+.mtkw-page .mtkw-seg-btn[aria-selected="true"] { background: var(--mtkw-thumb-bg); color: var(--mtkw-primary); box-shadow: var(--mtkw-thumb-shadow); }
+.mtkw-page .mtkw-seg-btn:active,
+.mtkw-page .mtkw-all-toggle:active,
+.mtkw-page .mtkw-fchip:active,
+.mtkw-page .mtkw-sub-tab:active { transform: scale(.97); }
+.mtkw-page .mtkw-all-toggle { transition: background-color .16s ease, color .16s ease, border-color .16s ease, transform .12s ease; }
+.mtkw-page .mtkw-all-toggle[aria-pressed="true"] { background: var(--mtkw-primary-tint); }
+.mtkw-page .mtkw-btn { box-shadow: var(--mtkw-btn-edge), var(--mtkw-shadow-soft); }
+.mtkw-page .mtkw-btn:active:not(:disabled) { transform: translateY(1px) scale(.985); }
+.mtkw-page .mtkw-btn-primary { box-shadow: inset 0 1px 0 rgba(255,255,255,.26), 0 2px 8px rgba(0,111,255,.22); }
+.mtkw-page .mtkw-btn-warn { box-shadow: inset 0 1px 0 rgba(255,255,255,.38), 0 2px 8px rgba(217,119,6,.22); }
+.mtkw-page .mtkw-btn-soft,
+.mtkw-page .mtkw-live-cluster .mtkw-btn,
+.mtkw-page .mtkw-btn:disabled { box-shadow: none; }
+.mtkw-page .mtkw-fchip { transition: background-color .14s ease, color .14s ease, transform .12s ease; }
+.mtkw-page .mtkw-switch { box-shadow: inset 0 1px 3px rgba(15,23,42,.16); }
+.mtkw-page .mtkw-switch::after { background: var(--mtkw-knob-bg); transition: transform .22s var(--mtkw-ease-out), width .16s ease; }
+.mtkw-page .mtkw-switch:active:not(:disabled)::after { width: 26px; }
+.mtkw-page .mtkw-switch[aria-checked="true"]:active:not(:disabled)::after { transform: translateX(18px); }
+
+/* Faceplate: brushed chassis, recessed bays and glowing link LEDs */
+.mtkw-page .mtkw-chassis { background: var(--mtkw-metal-grain), linear-gradient(180deg, var(--mtkw-chassis-top), var(--mtkw-chassis-bot)); }
+.mtkw-page .mtkw-port-group { box-shadow: var(--mtkw-recess); }
+.mtkw-page .mtkw-port-bay { background: var(--mtkw-card-bg); box-shadow: var(--mtkw-card-edge), var(--mtkw-shadow-soft); }
+.mtkw-page .mtkw-port-bay:hover { box-shadow: var(--mtkw-card-edge), var(--mtkw-shadow-hover); }
+.mtkw-page .mtkw-port-bay:active { transform: translateY(0) scale(.985); }
+.mtkw-page .mtkw-bay-jack svg { filter: var(--mtkw-jack-shadow); }
+.mtkw-page .mtkw-led.is-on { filter: drop-shadow(0 0 2.2px currentColor); }
+
+/* Datapath stage: blueprint dot grid; node shadow strength is a theme token */
+.mtkw-page .mtkw-topo-stage { background-image: var(--mtkw-stage-glow), radial-gradient(circle at 1px 1px, var(--mtkw-grid-dot) 1px, transparent 1.6px); background-size: auto, 18px 18px; }
+.mtkw-page .mtkw-topo-shadow { flood-color: #0f172a; flood-opacity: var(--mtkw-topo-shadow-opacity); }
+.mtkw-page .mtkw-chart-box { box-shadow: inset 0 1px 3px rgba(15,23,42,.05); }
+
+/* Tables, scrollers and the frosted inspector sheet */
+.mtkw-page table.mtkw-table tbody tr:hover td:first-child,
+.mtkw-page table.mtkw-table tbody tr.is-selected td:first-child { box-shadow: inset 3px 0 0 var(--mtkw-primary); }
+.mtkw-page .mtkw-table-wrap,
+.mtkw-page .mtkw-flows-scroll,
+.mtkw-page .mtkw-drawer-body { scrollbar-width: thin; scrollbar-color: var(--mtkw-border-strong) transparent; }
+.mtkw-page .mtkw-drawer { background-image: var(--mtkw-drawer-sheen); backdrop-filter: saturate(165%) blur(18px); -webkit-backdrop-filter: saturate(165%) blur(18px); transition: transform .26s var(--mtkw-ease-out), visibility 0s linear .26s; }
+.mtkw-page .mtkw-drawer.is-open { transition: transform .26s var(--mtkw-ease-out), visibility 0s; }
+.mtkw-page .mtkw-drawer-backdrop { transition: opacity .2s ease, visibility 0s linear .2s; }
+.mtkw-page .mtkw-drawer-backdrop.is-open { transition: opacity .2s ease, visibility 0s; }
+
+/* First-sample placeholder shimmer */
+@keyframes mtkw-shimmer { from { background-position: 180% 0; } to { background-position: -80% 0; } }
+.mtkw-page .mtkw-empty-card.is-loading { min-height: 76px; justify-content: center; color: var(--mtkw-text-muted); background-image: linear-gradient(100deg, transparent 30%, var(--mtkw-skeleton-hi) 50%, transparent 70%); background-size: 60% 100%; background-repeat: no-repeat; animation: mtkw-shimmer 1.5s linear infinite; }
+
+/* View entry: cards rise in and gauge arcs draw once after a view switch */
+@keyframes mtkw-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes mtkw-arc-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+.mtkw-page #mtkw-workspace.is-enter > * { animation: mtkw-rise .3s var(--mtkw-ease-out) both; }
+.mtkw-page #mtkw-workspace.is-enter > *:nth-child(2) { animation-delay: .04s; }
+.mtkw-page #mtkw-workspace.is-enter > *:nth-child(3) { animation-delay: .08s; }
+.mtkw-page #mtkw-workspace.is-enter > *:nth-child(n+4) { animation-delay: .12s; }
+.mtkw-page #mtkw-workspace.is-enter .mtkw-arc-fill { stroke-dasharray: 100 100; animation: mtkw-arc-draw .5s var(--mtkw-ease-out) both; }
+
+/* Render budget: ambient motion holds while sampling is paused or stale, and
+ * off-screen scrollers (already clipping their overflow) skip rendering. */
+.mtkw-page[data-live="paused"] .mtkw-topo-pulse,
+.mtkw-page[data-live="stale"] .mtkw-topo-pulse,
+.mtkw-page[data-live="paused"] .mtkw-coral-halo,
+.mtkw-page[data-live="stale"] .mtkw-coral-halo { animation-play-state: paused; }
+.mtkw-page .mtkw-topo-stage { content-visibility: auto; contain-intrinsic-size: auto 320px; }
+.mtkw-page .mtkw-flows-scroll { content-visibility: auto; contain-intrinsic-size: auto 500px; }
+
 /* ── Responsive Breakpoints (<=1180px, <=768px, <=540px, <=480px) ────────── */
 @media (max-width: 1180px) {
 	.mtkw-page .mtkw-gauge-grid,
@@ -876,6 +997,9 @@
 	.mtkw-page .mtkw-dot.is-live,
 	.mtkw-page .mtkw-topo-pulse,
 	.mtkw-page .mtkw-coral-halo,
+	.mtkw-page .mtkw-empty-card.is-loading,
+	.mtkw-page #mtkw-workspace.is-enter > *,
+	.mtkw-page #mtkw-workspace.is-enter .mtkw-arc-fill,
 	.mtkw-page .mtkw-spin { animation: none !important; }
 	.mtkw-page .mtkw-drawer,
 	.mtkw-page .mtkw-drawer-backdrop,
@@ -885,5 +1009,10 @@
 	.mtkw-page .mtkw-gauge-card,
 	.mtkw-page .mtkw-core-seg,
 	.mtkw-page .mtkw-core-tile,
+	.mtkw-page .mtkw-card,
+	.mtkw-page .mtkw-btn,
+	.mtkw-page .mtkw-seg-btn,
+	.mtkw-page .mtkw-all-toggle,
+	.mtkw-page .mtkw-fchip,
 	.mtkw-page .mtkw-toast { transition: none !important; }
 }
