@@ -2619,13 +2619,22 @@ return view.extend({
 			var wedVer = weds.length && weds[0].version != null ? 'v' + weds[0].version : '';
 			var ws = app.statusKnown ? wedState(st) : { kind: '', code: 'unknown', text: _('Unknown') };
 
-			/* The bar reads as offload coverage: TX + RX full, TX only half. */
+			/* WED state is categorical, not a quantity: one lamp per direction
+			 * (lit, off, or dashed when the RX capability cannot be read). */
+			function wedLamps(w) {
+				var tx = w.attached ? 'on' : 'off';
+				var rx = !w.attached ? 'off' : w.rx === true ? 'on' : w.rx === false ? 'off' : 'unknown';
+				return E('span', { 'class': 'mtkw-seg-pair', 'aria-hidden': 'true' }, [
+					E('span', { 'class': 'mtkw-seg', 'data-state': tx }, 'TX'),
+					E('span', { 'class': 'mtkw-seg', 'data-state': rx }, 'RX')
+				]);
+			}
+
 			var wedRows = weds.map(function(w) {
 				var full = w.attached && w.rx === true;
 				return statRow({
 					label: 'WED' + w.id,
-					pct: !w.attached ? 0 : full ? 100 : 50,
-					tone: full ? 'wed' : 'warn',
+					mid: wedLamps(w),
 					value: !w.attached ? _('Not attached') : full ? _('TX + RX') : w.rx === false ? _('TX only') : _('TX, RX unknown'),
 					valueTone: !w.attached ? '' : full ? 'wed' : 'warn',
 					focusKey: 'wed-row:' + w.id,

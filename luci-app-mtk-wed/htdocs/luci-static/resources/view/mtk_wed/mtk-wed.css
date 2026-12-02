@@ -516,6 +516,10 @@
 .mtkw-page .mtkw-stat-lbl { font-weight: 700; white-space: nowrap; color: var(--mtkw-text-sec); }
 .mtkw-page .mtkw-stat-val { text-align: right; white-space: nowrap; color: var(--mtkw-text-muted); }
 .mtkw-page .mtkw-stat-val.mtkw-tone[data-tone] { font-weight: 700; }
+.mtkw-page .mtkw-seg-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; min-width: 0; }
+.mtkw-page .mtkw-seg { display: flex; align-items: center; justify-content: center; height: 15px; border-radius: 5px; border: 1px solid transparent; background: var(--mtkw-track); color: var(--mtkw-text-muted); font-size: 8.5px; font-weight: 700; letter-spacing: .06em; line-height: 1; opacity: .6; }
+.mtkw-page .mtkw-seg[data-state="on"] { background: var(--mtkw-wed-tint); border-color: var(--mtkw-wed-end); color: var(--mtkw-wed); opacity: 1; }
+.mtkw-page .mtkw-seg[data-state="unknown"] { background: transparent; border: 1px dashed var(--mtkw-warn-line); color: var(--mtkw-warn); opacity: 1; }
 .mtkw-page .mtkw-spark.is-stretch { display: block; width: 100%; height: 15px; }
 .mtkw-page .mtkw-spark.is-stretch path,
 .mtkw-page .mtkw-spark.is-stretch line { vector-effect: non-scaling-stroke; }
