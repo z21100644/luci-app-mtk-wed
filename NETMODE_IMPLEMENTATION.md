@@ -50,3 +50,18 @@
 | 回歸與封裝 | 執行現有前端、後端及封裝／PO／jsmin 閘門，新增目標模式與交易測試。整合驗收須另覆蓋相容 OpenWrt／ImmortalWrt（有／無 Carbon）及 MT7981／MT7986／MT7987／MT7988 的管理與加速行為。未跑項目在結果中逐項標示。 |
 
 交付以規格、獨立分支或可匯入的 Git 變更、測試記錄、可開啟的離線互動預覽為準。實機與預設分支均在本次審查範圍之外。
+
+## 原生 OpenWrt VM 驗收
+
+2026-12-04（Asia/Taipei）。以實作提交 `66c6203` 封裝測試用 `.ipk`，透過 `opkg` 安裝到隔離的 OpenWrt 24.10.7 x86/64（`r29197-ab4c7d6af7`）QEMU VM。另一台 VM 提供 DHCP 與 PPPoE，WAN 測試網段與管理入口均限制在本機。 [OpenWrt 映像](https://downloads.openwrt.org/releases/24.10.7/targets/x86/64/)
+
+| 驗收項目 | 實測結果 |
+| --- | --- |
+| 套件安裝與 Carbon 共存 | `luci-app-mtk-wed 2.1.1-1` 在原版 LuCI 可獨立使用，`luci.mtk_wed` 與 `luci.mtk_netmode` 均已註冊。加裝 Carbon `1.2.1-r1` 後，確認繁中介面會跟著 Carbon 切換明暗，MediaTek SoC 入口可開啟既有頁面。 |
+| DHCP → PPPoE → DHCP | 測試上游完成 PAP 驗證，`pppoe-wan` 取得 `198.51.100.100` 並確認成功；切回 DHCP 後，`eth1` 取得 `192.0.2.116` 並確認成功。 |
+| DHCP → AP → DHCP | AP 將 `eth1` 加入 `br-lan`，停用本機 LAN 的 DHCPv4、DHCPv6、RA 與 NDP，由上游 DHCP 發出管理位址 `192.0.2.115`。切回 DHCP 時，WAN 取得租約後曾回報服務仍在重載，稍後重試確認成功，`eth1` 退出橋接。 |
+| 120 秒原生回滾 | 從 DHCP 套用至 AP 後保持未確認，期間只讀取原生 UCI 檔案與運行狀態。第 **121.05 秒**的取樣顯示 `/etc/config/network`、`/etc/config/dhcp`、`/etc/config/firewall` 的 SHA-256 均已回到切換前的值。隨後驗證 LAN 恢復 `192.168.1.1`、WAN 恢復 DHCP、`eth1` 退出橋接，且 fw4 重新載入 IPv4 NAT 規則。 |
+
+Carbon 原有首頁會對 VM 中未安裝的 `nlbwmon` 發出查詢警告，Netmode 頁面在此次瀏覽器驗收中運作正常。 [Carbon 發行版本](https://github.com/mrjoechen/luci-theme-carbon/releases/tag/v1.2.1)
+
+本次原生驗收涵蓋上述 x86/64 VM 路徑。AP 靜態管理位址、VLAN、guest、multi-WAN、IPv6 邊界等案例另有隔離試件測試。ImmortalWrt、MT7981／MT7986／MT7987／MT7988 的實機 PPE／WED 行為，以及 rpcd 或裝置重啟時的復原，仍列為後續驗收項目。
