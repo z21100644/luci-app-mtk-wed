@@ -1167,3 +1167,225 @@ msgstr "不支持的调度器"
 
 msgid "userspace"
 msgstr "用户空间"
+
+msgid "AP mode"
+msgstr "AP 模式"
+
+msgid "Bridge the uplink to the LAN. The upstream router provides DHCP."
+msgstr "将上行埠加入 LAN 桥接，由上游路由器提供 DHCP。"
+
+msgid "DHCP router"
+msgstr "DHCP 路由"
+
+msgid "Obtain the WAN address automatically and provide NAT and DHCP."
+msgstr "WAN 自动取得位址，由本机提供 NAT 与 DHCP。"
+
+msgid "PPPoE dial-up"
+msgstr "PPPoE 拨号"
+
+msgid "Connect with your broadband credentials and provide NAT and DHCP."
+msgstr "以宽频帐密拨号，由本机提供 NAT 与 DHCP。"
+
+msgid "Enter a usable LAN IPv4 address."
+msgstr "请输入可用的 LAN IPv4 位址。"
+
+msgid "Enter a contiguous IPv4 subnet mask between /1 and /30."
+msgstr "请输入介于 /1 与 /30 的连续 IPv4 子网路遮罩。"
+
+msgid "Enter a complete PPPoE username and password."
+msgstr "请输入完整的 PPPoE 帐号与密码。"
+
+msgid "The LAN subnet overlaps another interface or the current WAN subnet."
+msgstr "LAN 子网路与其他介面或目前的 WAN 子网路重叠。"
+
+msgid "The current WAN, LAN, or firewall topology requires manual configuration."
+msgstr "目前的 WAN、LAN 或防火墙拓扑需要手动设定。"
+
+msgid "This uplink cannot be added to the LAN bridge safely. Routing modes may still be available."
+msgstr "这个上行埠无法安全加入 LAN 桥接，仍可检查是否能使用路由模式。"
+
+msgid "Another settings change is in progress. Refresh and try again."
+msgstr "有另一笔设定变更正在进行。请重新整理再试。"
+
+msgid "The configuration changed. Refresh and review your settings again."
+msgstr "设定已变更。请重新整理并重新核对设定。"
+
+msgid "Waiting for the LAN, uplink and network services. Try again after reconnecting."
+msgstr "正在等待 LAN、上游连线和网路服务。请重新连线后再试。"
+
+msgid "This network transaction has ended. Refresh to see the current settings."
+msgstr "这次网路设定已结束。请重新整理以查看目前设定。"
+
+msgid "The confirmation code is incorrect."
+msgstr "确认码错误。"
+
+msgid "The network change failed and the previous configuration was restored."
+msgstr "网路设定套用失败，已复原原设定。"
+
+msgid "The previous configuration could not be verified. Check the network settings in LuCI."
+msgstr "无法验证原设定已复原，请在 LuCI 检查网路设定。"
+
+msgid "This account can view the network mode only."
+msgstr "此帐号只能查看网路模式。"
+
+msgid "Network mode status is unavailable. Refresh to try again."
+msgstr "无法取得网路模式状态。请重新整理再试。"
+
+msgid "The network settings are invalid."
+msgstr "网路设定格式有误。"
+
+msgid "Select a network mode."
+msgstr "请选择网路模式。"
+
+msgid "Unknown mode"
+msgstr "无法辨识模式"
+
+msgid "LAN IP"
+msgstr "LAN IP"
+
+msgid "Subnet mask"
+msgstr "子网路遮罩"
+
+msgid "PPPoE username"
+msgstr "PPPoE 帐号"
+
+msgid "PPPoE password"
+msgstr "PPPoE 密码"
+
+msgid "Confirmation code"
+msgstr "确认码"
+
+msgid "Confirm apply"
+msgstr "确认套用"
+
+msgid "Confirm network mode change"
+msgstr "确认网路模式切换"
+
+msgid "Copy this code before applying. After reconnecting, open Network Mode and enter the code to keep the change. Unconfirmed changes are rolled back after two minutes."
+msgstr "请在套用前复制确认码。重新连线后，开启「上网模式」并输入确认码以保留设定。两分钟内未确认将自动复原。"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Keep settings"
+msgstr "保留设定"
+
+msgid "Roll back now"
+msgstr "立即复原"
+
+msgid "Confirm the new connection"
+msgstr "确认新的网路连线"
+
+msgid "If the management address changed, reconnect at the new address. For AP with automatic addressing, look up the address in the upstream DHCP leases."
+msgstr "管理位址变更时，请使用新位址重新连线。AP 自动取址时，请到上游路由器的 DHCP 租约查询。"
+
+msgid "Save and apply"
+msgstr "储存并套用"
+
+msgid "Draft saved in this tab. The router is unchanged."
+msgstr "设定已暂存在此分页，尚未套用。"
+
+msgid "Reset"
+msgstr "重设"
+
+msgid "Show password"
+msgstr "显示密码"
+
+msgid "Hide password"
+msgstr "隐藏密码"
+
+msgid "Automatic management address"
+msgstr "自动取得管理位址"
+
+msgid "Seconds remaining"
+msgstr "剩余秒数"
+
+msgid "Leave LAN IP empty to obtain the management address from upstream DHCP."
+msgstr "留空 LAN IP 可由上游 DHCP 自动取得管理位址。"
+
+msgid "Leave both PPPoE fields empty to reuse the saved credentials."
+msgstr "帐号与密码皆留空会沿用已储存的 PPPoE 帐密。"
+
+msgid "The LAN IP is the gateway in router modes."
+msgstr "路由模式使用 LAN IP 作为闸道。"
+
+msgid "Bridge connected"
+msgstr "桥接已连线"
+
+msgid "Bridge disconnected"
+msgstr "桥接未连线"
+
+msgid "WAN connected"
+msgstr "WAN 已连线"
+
+msgid "WAN disconnected"
+msgstr "WAN 未连线"
+
+msgid "Bridge mode"
+msgstr "桥接模式"
+
+msgid "Previous configuration restored."
+msgstr "已复原原设定。"
+
+msgid "Network settings confirmed."
+msgstr "已确认网路设定。"
+
+msgid "Unsaved changes"
+msgstr "有未储存的变更"
+
+msgid "Applying network settings. The connection may drop."
+msgstr "正在套用网路设定，连线可能中断。"
+
+msgid "Reconnect and confirm the network settings."
+msgstr "请重新连线并确认网路设定。"
+
+msgid "The router already uses these settings."
+msgstr "路由器已使用这些设定。"
+
+msgid "Current"
+msgstr "目前"
+
+msgid "Device model"
+msgstr "装置型号"
+
+msgid "Hostname"
+msgstr "主机名称"
+
+msgid "Management address (LAN)"
+msgstr "管理位址（LAN）"
+
+msgid "WAN address"
+msgstr "WAN 位址"
+
+msgid "Network Mode"
+msgstr "上网模式"
+
+msgid "Choose how this device connects to the upstream network."
+msgstr "选择此装置连接上游网路的方式。"
+
+msgid "Current status"
+msgstr "目前状态"
+
+msgid "Refresh now"
+msgstr "立即重新整理"
+
+msgid "MediaTek SoC overview"
+msgstr "MediaTek SoC 概览"
+
+msgid "Quick switch"
+msgstr "一键切换"
+
+msgid "Choose a mode and confirm. Applying a change may briefly disconnect the network."
+msgstr "选择模式并确认后套用。切换期间，网路可能暂时中断。"
+
+msgid "Grant access to network mode status and settings"
+msgstr "授予网路模式状态及设定的存取权限"
+
+msgid "network mode change is awaiting confirmation"
+msgstr "网路模式变更正在等待确认"
+
+msgid "In AP mode, the uplink becomes part of the LAN and uses the LAN firewall policy."
+msgstr "AP 模式下，上行埠会加入 LAN，并沿用 LAN 的防火墙政策。"
+
+msgid "AP is unavailable for the detected bridge or uplink."
+msgstr "目前的桥接或上行埠不支援 AP 模式。"

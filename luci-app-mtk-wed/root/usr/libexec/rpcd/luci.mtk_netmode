@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+
+if [ "$1" = list ]; then
+	printf '%s\n' '{"getState":{},"apply":{"revision":"","mode":"","ip":"","mask":"","username":"","password":"","code":""},"confirm":{"code":""},"rollback":{"code":""}}'
+	exit 0
+fi
+case "$1" in
+	call)
+		case "$2" in getState|apply|confirm|rollback) method=$2 ;; *) exit 1 ;; esac
+		;;
+	recover) method=recover ;;
+	*) exit 1 ;;
+esac
+
+umask 077
+state=/var/run/mtk-wed
+if ! mkdir -p "$state"; then
+	printf '%s\n' '{"error":"unavailable"}'
+	exit 0
+fi
+
+# The existing WED/PPE setters use this same flock. Reads fail quickly while
+# either implementation is inside a settings operation.
+{
+	if ! flock -n 4; then
+		printf '%s\n' '{"error":"busy"}'
+	else
+		/usr/bin/ucode /usr/share/ucode/mtk_netmode_rpc.uc "$method"
+	fi
+} 4>> "$state/settings.lock"

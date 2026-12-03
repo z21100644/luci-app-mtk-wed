@@ -11,5 +11,18 @@
 				"luci.mtk_wed": [ "setFlowOffload", "setWedEnable", "setCpuSettings" ]
 			}
 		}
+	},
+	"luci-app-mtk-netmode": {
+		"description": "Grant access to network mode status and settings",
+		"read": {
+			"ubus": {
+				"luci.mtk_netmode": [ "getState" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.mtk_netmode": [ "apply", "confirm", "rollback" ]
+			}
+		}
 	}
 }

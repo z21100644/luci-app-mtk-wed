@@ -15,13 +15,15 @@ PKG_DIR = os.path.join(REPO_ROOT, "luci-app-mtk-wed")
 
 EXPECTED_PKG_VERSION = "2.1.1"
 EXPECTED_PKG_RELEASE = "1"
-EXPECTED_MSGID_COUNT = 376
+EXPECTED_MSGID_COUNT = 450
 
 EXPECTED_PKG_FILES = {
     "LICENSE",
     "Makefile",
     "htdocs/luci-static/resources/view/mtk_wed/ds-tokens.js",
     "htdocs/luci-static/resources/view/mtk_wed/mtk-wed.css",
+    "htdocs/luci-static/resources/view/mtk_wed/netmode.css",
+    "htdocs/luci-static/resources/view/mtk_wed/netmode.js",
     "htdocs/luci-static/resources/view/mtk_wed/status.js",
     "htdocs/luci-static/resources/view/mtk_wed/ui.js",
     "po/templates/mtk_wed.pot",
@@ -29,9 +31,14 @@ EXPECTED_PKG_FILES = {
     "po/zh_Hant/mtk_wed.po",
     "root/etc/config/mtk_wed",
     "root/etc/init.d/mtk-wed",
+    "root/etc/init.d/mtk-netmode",
+    "root/usr/libexec/mtk-netmode-watch",
     "root/usr/libexec/rpcd/luci.mtk_wed",
+    "root/usr/libexec/rpcd/luci.mtk_netmode",
     "root/usr/share/luci/menu.d/luci-app-mtk-wed.json",
     "root/usr/share/rpcd/acl.d/luci-app-mtk-wed.json",
+    "root/usr/share/ucode/mtk_netmode.uc",
+    "root/usr/share/ucode/mtk_netmode_rpc.uc",
 }
 
 EXPECTED_READ_RPCS = {
@@ -442,7 +449,7 @@ def check_encoding_and_tree() -> None:
     check(not forbidden, "Tree hygiene: zero .zip/.ipk/.apk/temp artifacts in repo", f"found: {forbidden}")
     check(
         pkg_files == EXPECTED_PKG_FILES,
-        "Package isolation: luci-app-mtk-wed/ contains exact 14 OpenWrt package files",
+        f"Package isolation: luci-app-mtk-wed/ contains exactly {len(EXPECTED_PKG_FILES)} OpenWrt package files",
         f"extra={sorted(pkg_files - EXPECTED_PKG_FILES)} missing={sorted(EXPECTED_PKG_FILES - pkg_files)}",
     )
 
@@ -509,14 +516,19 @@ def check_makefile_and_permissions() -> None:
     has_0755 = (
         "chmod 0755" in prep_joined
         and "root/usr/libexec/rpcd/luci.mtk_wed" in prep_joined
+        and "root/usr/libexec/rpcd/luci.mtk_netmode" in prep_joined
         and "root/etc/init.d/mtk-wed" in prep_joined
+        and "root/etc/init.d/mtk-netmode" in prep_joined
+        and "root/usr/libexec/mtk-netmode-watch" in prep_joined
     ) or (
         "$(INSTALL_BIN)" in mk_text
         and "luci.mtk_wed" in mk_text
         and "mtk-wed" in mk_text
+        and "mtk-netmode" in mk_text
+        and "mtk-netmode-watch" in mk_text
     )
     check(not space_indented_recipe and len(prep_lines) > 0, "Makefile: real \\t tab indentation on recipe lines", f"bad lines: {space_indented_recipe}")
-    check(has_0755, "Makefile: 0755 executable mode enforced on luci.mtk_wed and init.d/mtk-wed")
+    check(has_0755, "Makefile: 0755 executable mode enforced on RPC, init and Netmode watchdog scripts")
 
 
 def check_rpc_acl_js_contract() -> None:
@@ -544,7 +556,7 @@ def check_rpc_acl_js_contract() -> None:
     has_unauth = "unauthenticated" in acl_obj or "unauthenticated" in acl_entry
 
     check(
-        list(acl_obj.keys()) == ["luci-app-mtk-wed"]
+        set(acl_obj) == {"luci-app-mtk-wed", "luci-app-mtk-netmode"}
         and acl_read == EXPECTED_READ_RPCS
         and acl_write == EXPECTED_WRITE_RPCS
         and not has_uci_grant
@@ -569,6 +581,22 @@ def check_rpc_acl_js_contract() -> None:
         f"js={sorted(js_methods)} rpcd={sorted(rpcd_methods)}",
     )
 
+    netmode_acl = acl_obj["luci-app-mtk-netmode"]
+    netmode_obj = "luci.mtk_netmode"
+    netmode_read = {"getState"}
+    netmode_write = {"apply", "confirm", "rollback"}
+    netmode_js = open(os.path.join(PKG_DIR, "htdocs/luci-static/resources/view/mtk_wed/netmode.js"), encoding="utf-8").read()
+    netmode_rpc = open(os.path.join(PKG_DIR, "root/usr/libexec/rpcd/luci.mtk_netmode"), encoding="utf-8").read()
+    netmode_signature = re.search(r"'(\{\"getState\":[^\n']+\})'", netmode_rpc)
+    netmode_methods = set(json.loads(netmode_signature.group(1))) if netmode_signature else set()
+    check(
+        netmode_acl.get("read") == {"ubus": {netmode_obj: sorted(netmode_read)}}
+        and netmode_acl.get("write") == {"ubus": {netmode_obj: sorted(netmode_write)}}
+        and netmode_methods == netmode_read | netmode_write
+        and netmode_methods == set(re.findall(r"method:\s*'([^']+)'", netmode_js)),
+        "Netmode RPC parity: separate status/write ACL, exact RPC signature, matching frontend calls",
+    )
+
 
 def check_strict_csp_and_jsmin() -> None:
     node_bin = shutil.which("node")
@@ -580,6 +608,7 @@ def check_strict_csp_and_jsmin() -> None:
         "htdocs/luci-static/resources/view/mtk_wed/ds-tokens.js",
         "htdocs/luci-static/resources/view/mtk_wed/ui.js",
         "htdocs/luci-static/resources/view/mtk_wed/status.js",
+        "htdocs/luci-static/resources/view/mtk_wed/netmode.js",
     ]
 
     with tempfile.TemporaryDirectory(prefix="mtkw-jsmin-") as tmpdir:
@@ -624,15 +653,16 @@ def check_strict_csp_and_jsmin() -> None:
                 r_min.stderr.strip(),
             )
 
-    css_path = os.path.join(PKG_DIR, "htdocs/luci-static/resources/view/mtk_wed/mtk-wed.css")
-    css_src = re.sub(r"/\*[\s\S]*?\*/", "", open(css_path, "r", encoding="utf-8").read())
-    check(
-        css_src.count("{") == css_src.count("}")
-        and "@import" not in css_src
-        and "url(" not in css_src
-        and "data:" not in css_src,
-        "Stylesheet (mtk-wed.css): balanced braces and 0 @import/url()/data: URIs",
-    )
+    for name in ["mtk-wed.css", "netmode.css"]:
+        css_path = os.path.join(PKG_DIR, "htdocs/luci-static/resources/view/mtk_wed", name)
+        css_src = re.sub(r"/\*[\s\S]*?\*/", "", open(css_path, "r", encoding="utf-8").read())
+        check(
+            css_src.count("{") == css_src.count("}")
+            and "@import" not in css_src
+            and "url(" not in css_src
+            and "data:" not in css_src,
+            f"Stylesheet ({name}): balanced braces and 0 @import/url()/data: URIs",
+        )
 
 
 def check_po_and_po2lmo() -> None:
@@ -641,6 +671,7 @@ def check_po_and_po2lmo() -> None:
         "htdocs/luci-static/resources/view/mtk_wed/ds-tokens.js",
         "htdocs/luci-static/resources/view/mtk_wed/ui.js",
         "htdocs/luci-static/resources/view/mtk_wed/status.js",
+        "htdocs/luci-static/resources/view/mtk_wed/netmode.js",
     ]:
         js_msgids |= extract_js_msgids(open(os.path.join(PKG_DIR, rel.replace("/", os.sep)), "r", encoding="utf-8").read())
 
@@ -734,13 +765,14 @@ def check_ci_workflow() -> None:
         "dash tests/test_backend.sh",
         'TEST_SHELL="busybox ash" busybox ash tests/test_backend.sh',
         "node --test tests/test_frontend.mjs",
+        "node tests/run_netmode_tests.mjs",
         "python3 tests/test_packaging.py",
     ]
     missing = [s for s in required_snippets if s not in ci_txt]
     has_static_bb = "busybox-static" in ci_txt
     check(
         not missing and not has_static_bb,
-        "CI workflow (.github/workflows/ci.yml): least-privilege permissions, dynamic busybox, & all 5 gates wired",
+        "CI workflow (.github/workflows/ci.yml): least-privilege permissions, dynamic busybox, & all 6 gates wired",
         f"missing={missing} busybox_static={has_static_bb}",
     )
 

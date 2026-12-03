@@ -30,6 +30,8 @@ jobs:
           # mkdir -m 0700 applies to the private state directory, not its ancestors.
           shellcheck -s sh -S warning -e SC1008,SC2034,SC2154,SC3013,SC3043,SC1007,SC2174 luci-app-mtk-wed/root/usr/libexec/rpcd/luci.mtk_wed
           shellcheck -s sh -S warning -e SC1008,SC2034,SC2154,SC3013,SC3043 luci-app-mtk-wed/root/etc/init.d/mtk-wed tests/test_backend.sh
+          shellcheck -s sh -S warning luci-app-mtk-wed/root/usr/libexec/rpcd/luci.mtk_netmode
+          shellcheck -s sh -S warning luci-app-mtk-wed/root/usr/libexec/mtk-netmode-watch luci-app-mtk-wed/root/etc/init.d/mtk-netmode
 
       - name: Backend Regression Suite (dash)
         run: dash tests/test_backend.sh
@@ -42,7 +44,16 @@ jobs:
           node --check luci-app-mtk-wed/htdocs/luci-static/resources/view/mtk_wed/ds-tokens.js &&
           node --check luci-app-mtk-wed/htdocs/luci-static/resources/view/mtk_wed/ui.js &&
           node --check luci-app-mtk-wed/htdocs/luci-static/resources/view/mtk_wed/status.js &&
+          node --check luci-app-mtk-wed/htdocs/luci-static/resources/view/mtk_wed/netmode.js &&
           node --test tests/test_frontend.mjs
 
       - name: Packaging, i18n, po2lmo & jsmin Gate
         run: python3 tests/test_packaging.py
+
+      - name: Netmode topology and transaction tests
+        run: |
+          interpreter="$RUNNER_TEMP/netmode-ucode"
+          git init -q "$interpreter"
+          git -C "$interpreter" fetch --depth=1 https://github.com/ucode-lang/web-interpreter.git 1b7fd0b6609b5bd20b2b8e6936c2c5a4f4f00d9b
+          git -C "$interpreter" checkout -q --detach FETCH_HEAD
+          node tests/run_netmode_tests.mjs "$interpreter/web"
