@@ -19,12 +19,20 @@ let partialApply;
 let loseReply;
 let ready;
 let lostBackup;
+let generations;
+let opened;
+let filterRules;
+let filterAvailable;
+let firewallReadyFixture;
+let flowFlags;
+let fixtureBoot;
+let networkReloads;
 let activeCode = 'abababababababababababababababab';
 let insideSid = '01010101010101010101010101010101';
 let callerSid = '40404040404040404040404040404040';
 let ARGV = [ 'unused' ];
 let stdin = { read: mode => sprintf('%J', callInput) };
-let fixtureGuard = '/var/run/mtk-wed/netmode.until';
+let fixtureGuard = '/etc/mtk-netmode/pending.json';
 let runMain;
 let currentRevision;
 
@@ -51,6 +59,7 @@ function resetFixture() {
 		},
 		dhcp: { home: sectionFixture('home', 'dhcp', { interface: 'inside', ra: 'server' }) },
 		firewall: {
+			defaults: sectionFixture('defaults', 'defaults', {}),
 			finside: sectionFixture('finside', 'zone', { name: 'inside', input: 'ACCEPT', network: [ 'inside' ] }),
 			foutside: sectionFixture('foutside', 'zone', { name: 'outside', masq: '1', network: [ 'outside' ] }),
 			routing: sectionFixture('routing', 'forwarding', { src: 'inside', dest: 'outside' })
@@ -68,6 +77,14 @@ function resetFixture() {
 	loseReply = false;
 	ready = true;
 	lostBackup = false;
+	generations = { rpcd: 1, firewall: 1 };
+	opened = [];
+	filterRules = '';
+	filterAvailable = true;
+	flowFlags = null;
+	fixtureBoot = 'fixture-boot';
+	firewallReadyFixture = true;
+	networkReloads = 0;
 }
 
 function requested(method, args) {
@@ -88,15 +105,62 @@ function access(path) {
 }
 
 function stat(path) {
+	if (index(path, '/proc/self/fd/') == 0)
+		return opened[int(split(path, '/')[4])]?.inode;
+	if (index(path, '/etc/config/') == 0 && configs[split(path, '/')[3]])
+		return { dev: { major: 1, minor: 2 }, inode: 1, type: 'file', uid: 0, gid: 0, mode: 384 };
+	if (path == '/var/run/fw4.state')
+		return { dev: { major: 1, minor: 3 }, inode: generations.firewall };
 	return path in files ? { size: length(files[path]) } : null;
 }
 
+function chmod(path, mode) {
+	return true;
+}
+
+function mkdir(path, mode) {
+	files[path] = '';
+	return true;
+}
+
+function readfile(path) {
+	if (path == '/proc/uptime')
+		return sprintf('%d.00 0.00\n', now);
+	if (path == '/proc/sys/kernel/random/boot_id')
+		return fixtureBoot;
+	if (path == '/sys/class/net/port0/type' || path == '/sys/class/net/port0/carrier')
+		return '1\n';
+	if (index(path, '/etc/config/') == 0 && configs[split(path, '/')[3]])
+		return sprintf('%J', configs[split(path, '/')[3]]);
+	if (path == '/var/run/fw4.state')
+		return sprintf('%J', { zones: [
+			{ name: 'inside', match_devices: [ 'bridge-lab' ] },
+			{ name: 'outside', match_devices: configs.network.outside.proto == 'none' ? [] : [ 'port0' ] }
+		] });
+	return files[path];
+}
+
 function open(path, mode) {
-	return { write: text => { files[path] = text; return length(text); }, close: () => true };
+	let fd = length(opened);
+	push(opened, { inode: stat(path) });
+	return { write: text => { files[path] = text; return length(text); }, close: () => true,
+		lock: op => true, fileno: () => fd, read: how => readfile(path) };
 }
 
 function popen(command, mode) {
 	let name = split(command, ' ')[1];
+	if (index(command, 'ubus -v list uci') == 0)
+		return { read: how => sprintf("'uci' @%08x\n", generations.rpcd), close: () => 0 };
+	if (index(command, 'nft list table bridge') == 0)
+		return { read: how => filterRules, close: () => filterRules ? 0 : 1 };
+	if (index(command, 'nft -f -') == 0)
+		return { write: text => { if (filterAvailable) filterRules = text; return length(text); }, close: () => filterAvailable ? 0 : 1 };
+	if (index(command, 'nft -j list table inet') == 0) {
+		let entries = [{ rule: { chain: 'srcnat_outside', expr: [{ masquerade: null }] } }];
+		if (flowFlags != null)
+			push(entries, { flowtable: { name: 'ft', flags: flowFlags } });
+		return { read: how => sprintf('%J', { nftables: entries }), close: () => 0 };
+	}
 	return { read: how => testSha256(files[name]) + '  ' + name + '\n', close: () => 0 };
 }
 
@@ -104,16 +168,11 @@ function realpath(path) {
 	return path == '/sys/class/net/port0' ? '/sys/devices/virtual-test/net/port0' : null;
 }
 
-function readfile(path) {
-	if (path == '/proc/uptime')
-		return sprintf('%d.00 0.00\n', now);
-	if (path == '/sys/class/net/port0/type' || path == '/sys/class/net/port0/carrier')
-		return '1\n';
-	return files[path];
-}
-
 function rename(oldPath, newPath) {
-	files[newPath] = files[oldPath];
+	if (index(newPath, '/etc/config/') == 0)
+		configs[split(newPath, '/')[3]] = json(files[oldPath]);
+	else
+		files[newPath] = files[oldPath];
 	delete files[oldPath];
 	return true;
 }
@@ -123,8 +182,22 @@ function unlink(path) {
 }
 
 function system(command) {
-	if (index(command, 'nft ') == 0)
-		return ready ? 0 : 1;
+	if (index(command, 'sync ') == 0)
+		return 0;
+	if (index(command, 'nft delete table bridge') == 0) {
+		filterRules = '';
+		return 0;
+	}
+	if (index(command, '/sbin/fw4 ') == 0) {
+		if (!firewallReadyFixture)
+			return 1;
+		generations.firewall++;
+		return 0;
+	}
+	if (index(command, '/etc/init.d/network reload') == 0) {
+		networkReloads++;
+		return 0;
+	}
 	let parts = split(command, ' > ');
 	files[split(parts[1], ' ')[0]] = join('\n', map(slice(split(parts[0], ' '), 1),
 		path => testSha256(sprintf('%J', configs[split(path, '/')[3]])) + '  ' + path));
@@ -132,29 +205,29 @@ function system(command) {
 }
 
 function cursor(path, deltas, overrides) {
-	return { get_all: (name, section) => section ? configs[name]?.[section] : configs[name] };
+	return { get_all: (name, section) => section ? configs[name]?.[section == '@defaults[0]' ? 'defaults' : section] : configs[name] };
 }
 
 function ubusError(numeric) {
 	return nativeError;
 }
 
-function applyMockEdits() {
+function applyMockEdits(target, onlyNetwork) {
 	for (let job in staged) {
 		let edit = job.args;
+		if (onlyNetwork && edit.config != 'network')
+			continue;
 		if (job.method == 'add')
-			configs[edit.config][edit.name] = sectionFixture(edit.name, edit.type, edit.values);
+			target[edit.config][edit.name] = sectionFixture(edit.name, edit.type, edit.values);
 		else if (job.method == 'delete' && !edit.options)
-			delete configs[edit.config][edit.section];
+			delete target[edit.config][edit.section];
 		else if (job.method == 'delete') {
 			for (let opt in edit.options)
-				delete configs[edit.config][edit.section][opt];
+				delete target[edit.config][edit.section][opt];
 		} else {
 			for (let opt in edit.values)
-				configs[edit.config][edit.section][opt] = edit.values[opt];
+				target[edit.config][edit.section][opt] = edit.values[opt];
 		}
-		if (partialApply)
-			return;
 	}
 }
 
@@ -164,12 +237,14 @@ function mockCall(object, method, args) {
 		let lanIp = configs.network.inside.ipaddr ?? '192.168.10.20';
 		return { interface: [
 			{ interface: 'inside', device: 'bridge-lab', up: ready, 'ipv4-address': [{ address: lanIp, mask: 24 }] },
-			{ interface: 'outside', up: ready, proto: configs.network.outside.proto,
+			{ interface: 'outside', device: 'port0', l3_device: 'port0', up: ready, proto: configs.network.outside.proto,
 				'ipv4-address': [{ address: '203.0.113.1', mask: 24 }] }
 		] };
 	}
 	if (object == 'system')
 		return { hostname: 'Lab', model: 'Synthetic fixture' };
+	if (object == 'service')
+		return { 'mtk-netmode': { instances: { watch: { running: true } } } };
 	if (object == 'session') {
 		if (method == 'access')
 			return { access: accessAllowed && args.ubus_rpc_session == callerSid && args.scope == 'ubus' &&
@@ -185,6 +260,10 @@ function mockCall(object, method, args) {
 	}
 	if (index([ 'add', 'set', 'delete' ], method) >= 0) {
 		push(staged, { method, args: copy(args) });
+	} else if (method == 'get') {
+		let candidate = copy(configs);
+		applyMockEdits(candidate, false);
+		return { values: candidate[args.config] };
 	} else if (method == 'apply') {
 		if (!allowApply || owner) {
 			nativeError = 6;
@@ -193,7 +272,7 @@ function mockCall(object, method, args) {
 		assertRpc(args.rollback && args.timeout == 120, 'timed rpcd transaction requested');
 		backup = copy(configs);
 		owner = true;
-		applyMockEdits();
+		applyMockEdits(configs, partialApply);
 		if (loseReply)
 			nativeError = 7;
 	} else if (method == 'rollback' || method == 'confirm') {
@@ -234,24 +313,45 @@ function runRpcTests() {
 	ready = false;
 	assertRpc(requested('confirm', { code: activeCode }).error == 'reconnecting', 'netifd/firewall state must settle before commit');
 	ready = true;
+	firewallReadyFixture = false;
+	assertRpc(requested('confirm', { code: activeCode }).error == 'reconnecting' &&
+		files[fixtureGuard] && owner, 'a failed fw4 reload retains the transaction and its interlock');
+	firewallReadyFixture = true;
+	configs.firewall.defaults.flow_offloading = '1';
+	configs.firewall.defaults.flow_offloading_hw = '1';
+	flowFlags = [];
+	assertRpc(requested('confirm', { code: activeCode }).error == 'reconnecting' &&
+		files[fixtureGuard] && owner, 'fw4 software-only flowtable cannot confirm hardware offload');
+	flowFlags = [ 'offload' ];
 	assertRpc(requested('confirm', { code: activeCode }).result == 'confirmed' &&
 		!files[fixtureGuard] && configs.network.outside.proto == 'pppoe' && !owner, 'confirm preserves committed settings and releases guard');
 
 	resetFixture();
 	baseline = requested('getState', {});
+	filterAvailable = false;
+	assertRpc(requested('apply', fakeArgs('ap', baseline.revision)).error == 'unavailable' &&
+		currentRevision() == baseline.revision && !owner && !files[fixtureGuard], 'failed bridge protection prevents AP publication');
+	resetFixture();
 	assertRpc(requested('apply', fakeArgs('ap', baseline.revision)).result == 'pending', 'AP applies in a protected transaction');
-	assertRpc(requested('rollback', { code: activeCode }).result == 'rolled_back' &&
-		currentRevision() == baseline.revision && int(trim(files[fixtureGuard])) > now,
-		'manual rollback restores network and DHCP and holds a short WED cooldown');
+	assertRpc(filterRules, 'AP stages its uplink control filter before publication');
+	ready = false;
+	assertRpc(requested('rollback', { code: activeCode }).error == 'reconnecting' &&
+		currentRevision() == baseline.revision && files[fixtureGuard] && filterRules,
+		'manual rollback leaves the interlock and filter active until runtime catch-up');
+	ready = true;
 	now += 10;
+	assertRpc(requested('recover', {}).result == 'rolled_back' && !files[fixtureGuard] && !filterRules,
+		'worker clears the interlock after runtime reconciliation');
 	assertRpc(requested('getState', {}).phase == 'rolled_back', 'readback exposes the verified rollback');
 
 	resetFixture();
 	baseline = requested('getState', {});
 	assertRpc(requested('apply', fakeArgs('ap', baseline.revision)).result == 'pending', 'AP may await confirmation across reconnect');
 	now += 121;
-	assertRpc(requested('getState', {}).phase == 'rolled_back' && currentRevision() == baseline.revision,
-		'expired transaction rolls back and matches the prior revision');
+	assertRpc(requested('getState', {}).phase == 'pending' && currentRevision() != baseline.revision,
+		'read status cannot initiate rollback');
+	assertRpc(requested('recover', {}).result == 'rolled_back' && currentRevision() == baseline.revision,
+		'worker restores an expired transaction and the exact prior revision');
 
 	resetFixture();
 	baseline = requested('getState', {});
@@ -276,6 +376,28 @@ function runRpcTests() {
 	assertRpc(requested('apply', fakeArgs('pppoe', baseline.revision)).result == 'pending',
 		'native apply succeeds before simulated rollback failure');
 	lostBackup = true;
-	assertRpc(requested('rollback', { code: activeCode }).result == 'rollback_unverified' &&
-		requested('getState', {}).configurable == false, 'unverified rollback is surfaced and blocks further applies');
+	generations.rpcd++;
+	assertRpc(requested('recover', {}).result == 'rolled_back' &&
+		currentRevision() == baseline.revision && networkReloads == 1,
+		'watchdog restores owned files after rpcd restart destroys the native lease');
+
+	resetFixture();
+	baseline = requested('getState', {});
+	assertRpc(requested('apply', fakeArgs('ap', baseline.revision)).result == 'pending', 'AP may be interrupted by reboot');
+	lostBackup = true;
+	fixtureBoot = 'fixture-rebooted';
+	now = 17;
+	assertRpc(requested('recover', {}).result == 'rolled_back' && currentRevision() == baseline.revision,
+		'boot ID triggers autonomous rollback when uptime has reset');
+
+	resetFixture();
+	baseline = requested('getState', {});
+	assertRpc(requested('apply', fakeArgs('pppoe', baseline.revision)).result == 'pending',
+		'native apply succeeds before an unrelated edit of the same package');
+	configs.network.inside.description = 'leave this intact';
+	lostBackup = true;
+	generations.rpcd++;
+	assertRpc(requested('recover', {}).error == 'rollback_unverified' &&
+		configs.network.inside.description == 'leave this intact' && files[fixtureGuard],
+		'fallback keeps external changes intact and retains the interlock when it cannot restore');
 }

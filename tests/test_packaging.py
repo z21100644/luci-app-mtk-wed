@@ -31,6 +31,8 @@ EXPECTED_PKG_FILES = {
     "po/zh_Hant/mtk_wed.po",
     "root/etc/config/mtk_wed",
     "root/etc/init.d/mtk-wed",
+    "root/etc/init.d/mtk-netmode",
+    "root/usr/libexec/mtk-netmode-watch",
     "root/usr/libexec/rpcd/luci.mtk_wed",
     "root/usr/libexec/rpcd/luci.mtk_netmode",
     "root/usr/share/luci/menu.d/luci-app-mtk-wed.json",
@@ -516,13 +518,17 @@ def check_makefile_and_permissions() -> None:
         and "root/usr/libexec/rpcd/luci.mtk_wed" in prep_joined
         and "root/usr/libexec/rpcd/luci.mtk_netmode" in prep_joined
         and "root/etc/init.d/mtk-wed" in prep_joined
+        and "root/etc/init.d/mtk-netmode" in prep_joined
+        and "root/usr/libexec/mtk-netmode-watch" in prep_joined
     ) or (
         "$(INSTALL_BIN)" in mk_text
         and "luci.mtk_wed" in mk_text
         and "mtk-wed" in mk_text
+        and "mtk-netmode" in mk_text
+        and "mtk-netmode-watch" in mk_text
     )
     check(not space_indented_recipe and len(prep_lines) > 0, "Makefile: real \\t tab indentation on recipe lines", f"bad lines: {space_indented_recipe}")
-    check(has_0755, "Makefile: 0755 executable mode enforced on both RPC scripts and init.d/mtk-wed")
+    check(has_0755, "Makefile: 0755 executable mode enforced on RPC, init and Netmode watchdog scripts")
 
 
 def check_rpc_acl_js_contract() -> None:
@@ -759,13 +765,14 @@ def check_ci_workflow() -> None:
         "dash tests/test_backend.sh",
         'TEST_SHELL="busybox ash" busybox ash tests/test_backend.sh',
         "node --test tests/test_frontend.mjs",
+        "node tests/run_netmode_tests.mjs",
         "python3 tests/test_packaging.py",
     ]
     missing = [s for s in required_snippets if s not in ci_txt]
     has_static_bb = "busybox-static" in ci_txt
     check(
         not missing and not has_static_bb,
-        "CI workflow (.github/workflows/ci.yml): least-privilege permissions, dynamic busybox, & all 5 gates wired",
+        "CI workflow (.github/workflows/ci.yml): least-privilege permissions, dynamic busybox, & all 6 gates wired",
         f"missing={missing} busybox_static={has_static_bb}",
     )
 

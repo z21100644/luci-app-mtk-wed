@@ -155,6 +155,7 @@ function discover(config, live) {
 	let lanAddress = addressOf(lan);
 	let ports = words(bridge.ports);
 	let info = { lan, wan, wan6, bridge, dhcp, interfaces, lanAddress, ports, uplink, record,
+		lanZone: lanZone.name, wanZone: wanZone.name,
 		mode: record ? 'ap' : wan.proto };
 	let aliases = [ uplink, '@' + wanName ];
 	if (wan6)
@@ -320,7 +321,8 @@ function makeEdits(top, draft) {
 	}
 	patch('network', top.lan, lanValues);
 	return { edits, lan: lanName, device: top.lan.device, mode: draft.mode, ip: draft.ip,
-		wan: wanName, bridge: bridgeId, uplink: top.uplink };
+		wan: wanName, uplink: top.uplink, lanZone: top.lanZone, wanZone: top.wanZone,
+		previous: { mode: top.mode, ip: top.lan.proto == 'static' ? top.lanAddress.ip : '' } };
 }
 
 export { discover, checkedInput, makeEdits };

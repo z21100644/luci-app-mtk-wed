@@ -5,7 +5,13 @@ if [ "$1" = list ]; then
 	printf '%s\n' '{"getState":{},"apply":{"revision":"","mode":"","ip":"","mask":"","username":"","password":"","code":""},"confirm":{"code":""},"rollback":{"code":""}}'
 	exit 0
 fi
-[ "$1" = call ] || exit 1
+case "$1" in
+	call)
+		case "$2" in getState|apply|confirm|rollback) method=$2 ;; *) exit 1 ;; esac
+		;;
+	recover) method=recover ;;
+	*) exit 1 ;;
+esac
 
 umask 077
 state=/var/run/mtk-wed
@@ -20,6 +26,6 @@ fi
 	if ! flock -n 4; then
 		printf '%s\n' '{"error":"busy"}'
 	else
-		/usr/bin/ucode /usr/share/ucode/mtk_netmode_rpc.uc "$2"
+		/usr/bin/ucode /usr/share/ucode/mtk_netmode_rpc.uc "$method"
 	fi
 } 4>> "$state/settings.lock"

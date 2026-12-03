@@ -1176,6 +1176,14 @@ BG=$!; wait_file "$D/r2"
 kill -9 "$BG" 2>/dev/null || true; wait "$BG" 2>/dev/null || true
 assert_eq 'WED copy-and-rename keeps $old intact across 2nd SIGKILL' "$([ -f "$OLD1" ] && echo 1 || echo 0)" "1"
 assert_eq "WED 2nd SIGKILL occurred before restored marker" "$([ -f "$J/1/restored" ] && echo 1 || echo 0)" "0"
+mkdir -p "$D/etc/mtk-netmode"
+printf '{}\n' > "$D/etc/mtk-netmode/pending.json"
+cp "$D/etc/modules.conf" "$D/before_guard.conf"
+ST_OUT=$(MTKW_ROOT="$D" "$SH_BIN" "$RPCD" call getStatus < "$D/in_st.json")
+assert_eq "Pending Netmode defers WED automatic recovery" "$(printf '%s' "$ST_OUT" | jsonfilter -e '@.wed_param.saving')" "true"
+assert_eq "Deferred WED recovery leaves the journal intact" "$([ -d "$J" ] && [ ! -f "$J/1/restored" ] && echo 1 || echo 0)" "1"
+assert_eq "Deferred WED recovery preserves modules.conf" "$(cmp -s "$D/before_guard.conf" "$D/etc/modules.conf" && echo 1 || echo 0)" "1"
+rm "$D/etc/mtk-netmode/pending.json"
 ST_OUT=$(MTKW_ROOT="$D" "$SH_BIN" "$RPCD" call getStatus < "$D/in_st.json")
 assert_eq "WED 2nd getStatus finishes recovery (configured=false)" "$(printf '%s' "$ST_OUT" | jsonfilter -e '@.wed_param.configured')" "false"
 assert_not_contains "WED 2nd getStatus has no recovery_path" "$ST_OUT" "recovery_path"
@@ -1245,6 +1253,12 @@ assert_eq "Netmode pending blocks the WED setter" "$OUT" '{"error":"network mode
 printf '99\n' > "$D/var/run/mtk-wed/netmode.until"
 OUT=$(printf '{"enabled":1}\n' | MTKW_ROOT="$D" MTKW_TEST_RPCD=1 MOCK_FW_TRIGGER=1 "$SH_BIN" "$RPCD" call setFlowOffload)
 assert_eq "Expired Netmode guard releases the PPE setter" "$OUT" '{"result":"ok","enabled":1}'
+mkdir -p "$D/etc/mtk-netmode"
+printf '{}\n' > "$D/etc/mtk-netmode/pending.json"
+OUT=$(printf '{"enabled":1}\n' | MTKW_ROOT="$D" MTKW_TEST_RPCD=1 "$SH_BIN" "$RPCD" call setFlowOffload)
+assert_eq "Persistent Netmode recovery blocks the PPE setter" "$OUT" '{"error":"network mode change is awaiting confirmation"}'
+OUT=$(printf '{"enabled":1}\n' | MTKW_ROOT="$D" "$SH_BIN" "$RPCD" call setWedEnable)
+assert_eq "Persistent Netmode recovery blocks the WED setter" "$OUT" '{"error":"network mode change is awaiting confirmation"}'
 
 # 4a. Live rpcd/uci transaction with procd trigger=1
 D="$WORK/t_flow_rpcd_t1"; mk_root "$D"

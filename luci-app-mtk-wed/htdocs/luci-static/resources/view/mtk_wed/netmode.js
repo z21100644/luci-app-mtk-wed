@@ -113,6 +113,7 @@ return view.extend({
 		var savedDraft;
 		var sending = false;
 		var countdown;
+		var polling = false;
 		var deadline = 0;
 		var draftVersion;
 		var root;
@@ -188,20 +189,22 @@ return view.extend({
 				countdown = null;
 				return;
 			}
-			if (!pending())
-				return;
-			var seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-			phase.textContent = (state.targetIp || _('Automatic management address')) + ' · ' +
-				_('Seconds remaining') + ' ' + seconds;
-			if (!seconds) {
-				window.clearInterval(countdown);
-				countdown = null;
-				refresh(false);
+			if (pending()) {
+				var seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+				phase.textContent = (state.targetIp || _('Automatic management address')) + ' · ' +
+					_('Seconds remaining') + ' ' + seconds;
+				if (seconds)
+					return;
+			}
+			if (!polling && !sending) {
+				polling = true;
+				refresh(false).finally(function() { polling = false; });
 			}
 		}
 
 		function redraw() {
 			var isPending = pending();
+			var needsPolling = isPending || state.phase === 'restoring';
 			var disabled = sending || !state.canWrite || !state.configurable || isPending;
 			var formDisabled = disabled || !draftMode;
 			modes.forEach(function(item) {
@@ -234,13 +237,13 @@ return view.extend({
 				[ state.wanIp, state.wanIp6 ].filter(Boolean).join(' · ') ].forEach(function(value, i) {
 				statusValues[i].textContent = value || '—';
 			});
-			if (isPending && !countdown)
+			if (needsPolling && !countdown)
 				countdown = window.setInterval(updateCountdown, 1000);
 			if (isPending) {
 				phase.textContent = (state.targetIp || _('Automatic management address')) + ' · ' +
 					_('Seconds remaining') + ' ' + Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
 			}
-			if (!isPending && countdown) {
+			if (!needsPolling && countdown) {
 				window.clearInterval(countdown);
 				countdown = null;
 			}

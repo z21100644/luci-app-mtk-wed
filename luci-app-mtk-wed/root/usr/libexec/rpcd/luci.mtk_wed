@@ -1796,11 +1796,23 @@ EOF
 # Seconds a save waits for another one to finish.
 SETTINGS_LOCK_WAIT=10
 
+# Hold the writer lock when calling this check. A durable transaction guards
+# both active writes and recovery, independently of the rpcd process lifetime.
+netmode_blocks_settings() {
+	local until
+	[ ! -f "$R/etc/mtk-netmode/pending.json" ] || return 0
+	# Respect a still-active transaction from an older package revision.
+	[ -f "$STATE/netmode.until" ] || return 1
+	read -r until < "$STATE/netmode.until" || return 0
+	case "$until" in ''|*[!0-9]*) return 0 ;; esac
+	! clock_now || [ "$NOW" -lt "$until" ]
+}
+
 # locked <setter> <input>: run setters one at a time, from their checks to
 # the commit, so two pages saving at once cannot leave the applied settings
 # from one request and the saved ones from the other. The lock is on fd 4.
 locked() {
-	local i=0 rc netmode_until
+	local i=0 rc
 	{
 		while :; do
 			flock -n 4 && break
@@ -1810,16 +1822,9 @@ locked() {
 			i=$((i + 1))
 			sleep 1
 		done
-		if [ -f "$STATE/netmode.until" ]; then
-			read -r netmode_until < "$STATE/netmode.until"
-			case "$netmode_until" in
-				''|*[!0-9]*)
-					printf '{"error":"network mode change is awaiting confirmation"}'; return 0 ;;
-				*)
-					if ! clock_now || [ "$NOW" -lt "$netmode_until" ]; then
-						printf '{"error":"network mode change is awaiting confirmation"}'; return 0
-					fi ;;
-			esac
+		if netmode_blocks_settings; then
+			printf '{"error":"network mode change is awaiting confirmation"}'
+			return 0
 		fi
 		"$@"
 		return 0
@@ -2465,7 +2470,7 @@ wed_recover_if_idle() {
 		return 0
 	fi
 	{
-		if ! flock_wait x 4 0; then
+		if ! flock_wait x 4 0 || netmode_blocks_settings; then
 			WED_SAVE_BUSY=1
 			return 0
 		fi

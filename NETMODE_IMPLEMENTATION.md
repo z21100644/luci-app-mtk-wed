@@ -34,9 +34,10 @@
 ## UCI 交易與競態
 
 1. 唯讀預檢回傳拓撲摘要、可用模式及修訂值。套用重新讀取並核對 UCI 檔案／必要政策與 live 裝置，拒絕過期草稿、任何不能唯一判定的變更和正在進行的 UCI 交易。使用 allowlist 產生逐欄異動，無異動則直接回覆。
-2. 應用與既有 MTK WED setter 共用 settings lock，並在網路交易待確認期間阻止 PPE／WED 設定變更。網路變更交由 rpcd 的私人 UCI 工作階段、原生備份、config.change 及限時回滾處理，隔離 LuCI 未套用的草稿。確認窗口為 120 秒，使用單調時間計數。取消與逾時用原交易還原；瀏覽器斷線時仍由 rpcd 計時。回滾後以原 UCI 檔案摘要比對，並留短暫的服務重載緩衝。保留前驗證落盤、netifd 管理介面與上行狀態；路由模式需確認 fw4 存在。有無法驗證的差異須產生明確狀態。
-3. 明確區分等待連線、待確認、已確認、已復原、忙碌、過期和復原無法驗證。僅擁有寫入權限的已登入使用者持有效確認碼才可操作該筆交易。憑證、確認碼與私人工作階段 ID 必須限制在相應的回應、記憶體或 root 專屬狀態。不可透過管理位址任意導向。
-4. 先以一般 LuCI／rpcd 途徑驗證外部並行寫入。直接用 root CLI 繞過 rpcd、rpcd／裝置重啟、意外電源中斷、客製事件觸發腳本，各自列為隔離環境驗證項。若目標韌體無法提供可驗證的復原能力，該韌體需限制為唯讀或待驗收，不能把預覽當成上線許可。[OpenWrt rpcd UCI apply／confirm／rollback](https://github.com/openwrt/rpcd/blob/master/uci.c)
+2. 套用使用 rpcd 的私人 UCI 工作階段與原生 120 秒回滾。在套用前，以 root 專用的 `/etc/mtk-netmode/pending.json` 持久保存受影響檔案的原始內容、此次交易的預期值及 rpcd／開機識別。獨立的 procd 監控在逾時、rpcd 重啟或重新開機後接手復原。原生回滾可用時優先使用；若原生交易已消失，逐一比對原值或此次交易留下的值，在持有相同的 UCI 檔案鎖並再次比對後復原。偵測到外部變更時保留快照及互鎖，回報復原無法驗證。
+3. 進入 AP 前，以 nftables bridge output 規則攔截本機送至上行埠的 DHCPv4／DHCPv6 回覆及 IPv6 RA，讓上游 DHCP 與橋接轉送繼續通過。AP 生效後維持該規則，返回路由模式或復原時等到確認上行已脫離 bridge、服務完成重載才移除。套件依賴 `kmod-nft-bridge`。
+4. Netmode、PPE／WED 的設定及 WED 自動復原共用 settings lock。待確認或復原期間，持久交易記錄維持互鎖。完成前核對 UCI、netifd 實際裝置與 bridge 成員，重新載入 dnsmasq／odhcpd 與 fw4，確認 fw4 狀態已更新、LAN／WAN zone 綁定符合預期，並在路由模式確認實際的 NAT、軟體及硬體 flow offload 規則。
+5. 明確區分等待連線、待確認、已確認、已復原、忙碌、過期和復原無法驗證。僅擁有寫入權限的已登入使用者持有效確認碼才可操作該筆交易。憑證、確認碼與私人工作階段 ID 必須限制在相應的回應、記憶體或 root 專屬狀態。不可透過管理位址任意導向。 [OpenWrt rpcd UCI 交易介面](https://github.com/openwrt/rpcd/blob/master/uci.c)
 
 ## 測試矩陣與驗收
 
@@ -46,7 +47,7 @@
 | 瀏覽器 | 以與正式頁面相同的畫面程式預覽，資料與套用操作由模擬層提供。測明暗、繁中、桌機／手機、鍵盤、PPE/SoC 入口及 strict CSP。 |
 | 常見模式 | DHCP↔PPPoE、DHCP／PPPoE→AP 靜態或 DHCP 取址、AP→DHCP／PPPoE，驗證實際寫入與重返原 bridge、DHCP、IPv6 設定。 |
 | 拓撲 | 自訂 WAN、bridge 與 section 名稱、PPPoE 底層、WAN6 靜態／動態、VLAN、guest、multi-WAN、非 DSA／不明映射。變更須保留不相干的原始資料；防護案例需零寫入。 |
-| 失敗與並行 | 預檢後設定漂移、同時套用、WAN 掉線、管理位址變更、逾時、reload 失敗、回滾後原值、未授權的確認碼、PPE/WED 競態、rpcd／裝置重啟。 |
+| 失敗與並行 | 預檢後設定漂移、同時套用、WAN 掉線、管理位址變更、逾時、reload 失敗、回滾後原值、未授權的確認碼、PPE/WED 設定與 WED 自動復原互鎖、fw4 重載失敗、rpcd／裝置重啟。 |
 | 回歸與封裝 | 執行現有前端、後端及封裝／PO／jsmin 閘門，新增目標模式與交易測試。整合驗收須另覆蓋相容 OpenWrt／ImmortalWrt（有／無 Carbon）及 MT7981／MT7986／MT7987／MT7988 的管理與加速行為。未跑項目在結果中逐項標示。 |
 
 交付以規格、獨立分支或可匯入的 Git 變更、測試記錄、可開啟的離線互動預覽為準。實機與預設分支均在本次審查範圍之外。
@@ -64,4 +65,18 @@
 
 Carbon 原有首頁會對 VM 中未安裝的 `nlbwmon` 發出查詢警告，Netmode 頁面在此次瀏覽器驗收中運作正常。 [Carbon 發行版本](https://github.com/mrjoechen/luci-theme-carbon/releases/tag/v1.2.1)
 
-本次原生驗收涵蓋上述 x86/64 VM 路徑。AP 靜態管理位址、VLAN、guest、multi-WAN、IPv6 邊界等案例另有隔離試件測試。ImmortalWrt、MT7981／MT7986／MT7987／MT7988 的實機 PPE／WED 行為，以及 rpcd 或裝置重啟時的復原，仍列為後續驗收項目。
+上述 x86/64 VM 基線以外，AP 靜態管理位址、VLAN、guest、multi-WAN、IPv6 邊界等案例另有隔離試件測試。
+
+### Draft PR #3 修正後重驗
+
+2026-12-04（Asia/Taipei）。以修正後的套件重新封裝安裝在同一組隔離 VM，確認 procd 監控隨套件啟用。測試套件 SHA-256 為 `94a769ab97e1fb6f05a296ef44b40ad58741da4d3ce9e7ff85fbbfaaabc078ef`。
+
+| 驗收項目 | 實測結果 |
+| --- | --- |
+| rpcd 重啟 | DHCP → AP 待確認時重啟 rpcd，程序 PID 與 UCI ubus 物件識別均改變。全程由監控自行復原，約 **8.8 秒**後確認三份 UCI 檔案的 SHA-256 與原值相同，LAN 位址、WAN DHCP、bridge 成員與 fw4 NAT 均還原，狀態為 `rolled_back`。 |
+| AP 的 DHCP／RA 時序 | 監測 bridge 成員與 nftables 規則，共 212 筆取樣。規則先安裝，`eth1` 才進入 `br-lan`。切回 DHCP 路由後，`eth1` 先離開 bridge，驗證完成才移除規則。AP 待確認和已確認各從 DUT 送出三種封包各 3 個，DHCPv4、DHCPv6、RA 的丟棄計數各增加 3，上游抓到 0 個。直接從測試埠送出的對照封包 3 個都能抓到；AP 管理介面同時正常取得上游 DHCP 租約 `192.0.2.115`。 |
+| 120 秒逾時 | DHCP → AP 保持待確認，期間只讀取原生狀態，未呼叫 Netmode RPC。自開始套用起第 **122.62 秒**取樣，三份 UCI 檔案的 SHA-256 均等於切換前。隨後確認 LAN 回到 `192.168.1.1`，WAN 取得 DHCP 租約，`eth1` 已退出 bridge，fw4 的 IPv4 NAT 恢復，防護規則與待復原記錄已清除，狀態為 `rolled_back`。 |
+
+回歸測試通過 ShellCheck、dash（116 項）、OpenWrt BusyBox ash（112 項）、前端（16 項）、封裝／strict CSP／翻譯（40 項）及 Netmode（59 項斷言）。GitHub Actions 新增 Netmode 閘門，涵蓋 AP 防護失敗、原生交易遺失、外部 UCI 變更及 fw4 硬體 offload 狀態。WED 自動復原測試確認互鎖期間維持設定檔與復原記錄，交易結束後可繼續復原。
+
+ImmortalWrt、MediaTek PPE／WED 實機行為、整機重新開機及斷電復原仍列為待驗項目。開機識別改變與 UCI 復原已有模擬測試。
