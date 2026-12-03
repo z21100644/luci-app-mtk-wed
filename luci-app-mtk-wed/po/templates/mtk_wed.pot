@@ -1166,3 +1166,225 @@ msgstr ""
 
 msgid "userspace"
 msgstr ""
+
+msgid "AP mode"
+msgstr ""
+
+msgid "Bridge the uplink to the LAN. The upstream router provides DHCP."
+msgstr ""
+
+msgid "DHCP router"
+msgstr ""
+
+msgid "Obtain the WAN address automatically and provide NAT and DHCP."
+msgstr ""
+
+msgid "PPPoE dial-up"
+msgstr ""
+
+msgid "Connect with your broadband credentials and provide NAT and DHCP."
+msgstr ""
+
+msgid "Enter a usable LAN IPv4 address."
+msgstr ""
+
+msgid "Enter a contiguous IPv4 subnet mask between /1 and /30."
+msgstr ""
+
+msgid "Enter a complete PPPoE username and password."
+msgstr ""
+
+msgid "The LAN subnet overlaps another interface or the current WAN subnet."
+msgstr ""
+
+msgid "The current WAN, LAN, or firewall topology requires manual configuration."
+msgstr ""
+
+msgid "This uplink cannot be added to the LAN bridge safely. Routing modes may still be available."
+msgstr ""
+
+msgid "Another settings change is in progress. Refresh and try again."
+msgstr ""
+
+msgid "The configuration changed. Refresh and review your settings again."
+msgstr ""
+
+msgid "Waiting for the LAN, uplink and network services. Try again after reconnecting."
+msgstr ""
+
+msgid "This network transaction has ended. Refresh to see the current settings."
+msgstr ""
+
+msgid "The confirmation code is incorrect."
+msgstr ""
+
+msgid "The network change failed and the previous configuration was restored."
+msgstr ""
+
+msgid "The previous configuration could not be verified. Check the network settings in LuCI."
+msgstr ""
+
+msgid "This account can view the network mode only."
+msgstr ""
+
+msgid "Network mode status is unavailable. Refresh to try again."
+msgstr ""
+
+msgid "The network settings are invalid."
+msgstr ""
+
+msgid "Select a network mode."
+msgstr ""
+
+msgid "Unknown mode"
+msgstr ""
+
+msgid "LAN IP"
+msgstr ""
+
+msgid "Subnet mask"
+msgstr ""
+
+msgid "PPPoE username"
+msgstr ""
+
+msgid "PPPoE password"
+msgstr ""
+
+msgid "Confirmation code"
+msgstr ""
+
+msgid "Confirm apply"
+msgstr ""
+
+msgid "Confirm network mode change"
+msgstr ""
+
+msgid "Copy this code before applying. After reconnecting, open Network Mode and enter the code to keep the change. Unconfirmed changes are rolled back after two minutes."
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Keep settings"
+msgstr ""
+
+msgid "Roll back now"
+msgstr ""
+
+msgid "Confirm the new connection"
+msgstr ""
+
+msgid "If the management address changed, reconnect at the new address. For AP with automatic addressing, look up the address in the upstream DHCP leases."
+msgstr ""
+
+msgid "Save and apply"
+msgstr ""
+
+msgid "Draft saved in this tab. The router is unchanged."
+msgstr ""
+
+msgid "Reset"
+msgstr ""
+
+msgid "Show password"
+msgstr ""
+
+msgid "Hide password"
+msgstr ""
+
+msgid "Automatic management address"
+msgstr ""
+
+msgid "Seconds remaining"
+msgstr ""
+
+msgid "Leave LAN IP empty to obtain the management address from upstream DHCP."
+msgstr ""
+
+msgid "Leave both PPPoE fields empty to reuse the saved credentials."
+msgstr ""
+
+msgid "The LAN IP is the gateway in router modes."
+msgstr ""
+
+msgid "Bridge connected"
+msgstr ""
+
+msgid "Bridge disconnected"
+msgstr ""
+
+msgid "WAN connected"
+msgstr ""
+
+msgid "WAN disconnected"
+msgstr ""
+
+msgid "Bridge mode"
+msgstr ""
+
+msgid "Previous configuration restored."
+msgstr ""
+
+msgid "Network settings confirmed."
+msgstr ""
+
+msgid "Unsaved changes"
+msgstr ""
+
+msgid "Applying network settings. The connection may drop."
+msgstr ""
+
+msgid "Reconnect and confirm the network settings."
+msgstr ""
+
+msgid "The router already uses these settings."
+msgstr ""
+
+msgid "Current"
+msgstr ""
+
+msgid "Device model"
+msgstr ""
+
+msgid "Hostname"
+msgstr ""
+
+msgid "Management address (LAN)"
+msgstr ""
+
+msgid "WAN address"
+msgstr ""
+
+msgid "Network Mode"
+msgstr ""
+
+msgid "Choose how this device connects to the upstream network."
+msgstr ""
+
+msgid "Current status"
+msgstr ""
+
+msgid "Refresh now"
+msgstr ""
+
+msgid "MediaTek SoC overview"
+msgstr ""
+
+msgid "Quick switch"
+msgstr ""
+
+msgid "Choose a mode and confirm. Applying a change may briefly disconnect the network."
+msgstr ""
+
+msgid "Grant access to network mode status and settings"
+msgstr ""
+
+msgid "network mode change is awaiting confirmation"
+msgstr ""
+
+msgid "In AP mode, the uplink becomes part of the LAN and uses the LAN firewall policy."
+msgstr ""
+
+msgid "AP is unavailable for the detected bridge or uplink."
+msgstr ""

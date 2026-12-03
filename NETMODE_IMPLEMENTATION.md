@@ -1,0 +1,52 @@
+# MTK WED × Netmode 實作交接規格
+
+## 交付與基線
+
+- 以 [luci-app-mtk-wed main 的 2.1.1-1](https://github.com/z21100644/luci-app-mtk-wed/tree/c47687cf375c71543a6f64456dc53dd35f542ba0) 為基線，在獨立工作分支交付可審查差異、可操作預覽及測試結果。保留既有 MT7981／MT7986／MT7987／MT7988、PPE、WED、MLO、CPU、連接埠與無線監測。此階段只用隔離環境及合成資料。
+- Carbon 安裝、設定、明暗模式及線上更新由原版主題獨立管理。套件使用 LuCI 選單和樣式入口，並可在其他主題使用。Carbon 簡潔模式可透過主題的選單自訂功能釘選 Netmode。[Carbon 原始專案](https://github.com/mrjoechen/luci-theme-carbon)
+- 以「介面說明」對話中的上網模式截圖和互動原型作為需求參考。保留 Apache-2.0，以自身程式碼與 OpenWrt 公開介面重新實作。上游 GPL Netmode 只作功能背景，禁止移入其程式碼、CSS、圖示或翻譯。截圖包含的實際裝置或地址不得放進測試、產品預設或預覽。[原對話](chatgpt-conversation://6b118bff-f368-83ec-befa-80608d1e6e82)
+
+## 介面與權限
+
+| 區塊 | 互動與資料 |
+| --- | --- |
+| 入口 | LuCI「網路 → 上網模式」。保留 `admin/status/mtk_wed` 與 `status.js`，以 LuCI 路由產生「MediaTek SoC 概覽」連結。 |
+| 目前狀態 | 顯示裝置型號、主機名稱、LAN 管理位址、WAN IPv4、WAN／橋接狀態及重新整理時間。WAN IPv6 可於適用時附列。狀態取自 live ubus；候選模式與目前生效模式各自標示。有疑義顯示無法辨識。 |
+| 模式卡 | AP 模式、DHCP 路由、PPPoE 撥號各一張卡。三卡橫排，窄螢幕依空間換行。支援鍵盤操作、可見焦點和可讀狀態。 |
+| 設定 | LAN IP、連續 IPv4 子網路遮罩、PPPoE 帳號與密碼。AP 留空 IP 時由上游 DHCP 取得管理位址，停用遮罩欄位。AP 手填 IP 及路由模式均須有效遮罩；拒絕網路、廣播、保留、相互重疊的位址。PPPoE 帳密只在 PPPoE 模式啟用；保留現有有效配對或整組換新，密碼顯示切換僅作用於本次輸入。 |
+| 動作 | 「儲存」在目前分頁暫存有效草稿；「儲存並套用」先顯示舊／新模式、管理位址及暫時斷線提示；「重設」捨棄草稿並讀取生效狀態。套用前顯示一次性確認碼，供管理 IP 改變後重新登入使用。套用後需明確保留或復原。AP 自動取址時可從上游 DHCP 租約找新位址。 |
+| 視覺 | 目前狀態、模式卡、四欄設定與操作列對應原型，沿用套件 Design Tokens，跟隨 LuCI／Carbon 明暗切換。獨立外部 CSS，容器名稱空間隔離，所有介面字串走 LuCI i18n，交付繁中翻譯。 |
+
+- 使用獨立 `luci.mtk_netmode` RPC 與 ACL。既有 `luci.mtk_wed` RPC/ACL 介面要回歸相容。查詢、驗證和異動分權；變更要求寫入權限與 rpcd 驗證的 LuCI 工作階段。避免新增通用 UCI 或命令執行權限。
+- 符合 strict CSP。使用外部資源、DOM API 與事件監聽，動態文字保持為文字節點。前後端均不輸出已儲存的 PPPoE 憑證，新的憑證不放 URL、瀏覽器持久儲存、預覽、日誌或命令參數。錯誤訊息採可翻譯代碼。
+
+## 拓撲及模式轉換
+
+| 情境 | 判斷與落盤要求 |
+| --- | --- |
+| 辨識 | 以 UCI interface、device、DHCP section、firewall zone／forwarding 及 netifd 狀態互證。解析 WAN 的底層 device，PPPoE 虛擬 L3 裝置只用於顯示。從受信任的 LAN／WAN zone 關係取得候選，識別名稱可自訂的唯一 WAN、主 LAN 及 bridge；多候選、LAN 管理界面不明、legacy switch 拓撲或 WAN 可能共用 LAN 外部裝置時停止變更。 |
+| DHCP／PPPoE | 使用原 WAN 裝置與 WAN zone，保留路由規則、VLAN 標籤、IPv6 設定與 flow-offload 選項。確認原拓撲具作用中的 IPv4 NAT、LAN→WAN forwarding 及 LAN DHCP；DHCP 改用自動位址。PPPoE 寫入所選憑證，既有 MTU、服務名稱及其他選項維持。 |
+| AP | 只將從未共用的未標記實體上行埠加入已辨識的 LAN bridge，新成員沿用 LAN 防火牆政策。解除 WAN 三層綁定與其明確關聯的 WAN IPv6；在該 LAN 關閉本機 DHCPv4、DHCPv6、RA 與 NDP 服務。保留現有 firewall zone、規則與 PPE/WED 設定。以最小 UCI 記錄保存返回路由模式所需的原始裝置、LAN 位址和管理用 IPv6/DHCP 選項。 |
+| AP 返回路由 | 移除本次加入的埠，恢復已記錄的 WAN／WAN IPv6 綁定與管理用 DHCP/RA 選項，再套用目標路由模式與 LAN IPv4；比對 AP 記錄與實際拓撲，禁止覆蓋切換後的衝突改動。外部建立的 AP 若缺少可靠反向對應，維持唯讀。 |
+| VLAN／guest | DHCP↔PPPoE 可沿用同一個標籤裝置；AP 首版拒絕 VLAN-filtered LAN、上行標籤、共用 trunk、非獨立埠及不明成員關係。guest 的 bridge、VLAN、DHCP、firewall 與無線綁定保留；如 guest 與目標實體上行或 LAN bridge 有無法隔離的依賴，拒絕 AP。 |
+| Multi-WAN／IPv6 | 多個路由 WAN、多候選 zone、mwan3／PBR 或不明 WAN6 綁定至少停止影響該拓撲的切換。有明確 WAN6 關聯時，路由模式保持設定，AP 暫停且可逆。保留 LAN 前綴及其他區段 IPv6；避免額外啟用 PPP 自動 WAN6 並產生第二個 IPv6 路由器。 |
+
+## UCI 交易與競態
+
+1. 唯讀預檢回傳拓撲摘要、可用模式及修訂值。套用重新讀取並核對 UCI 檔案／必要政策與 live 裝置，拒絕過期草稿、任何不能唯一判定的變更和正在進行的 UCI 交易。使用 allowlist 產生逐欄異動，無異動則直接回覆。
+2. 應用與既有 MTK WED setter 共用 settings lock，並在網路交易待確認期間阻止 PPE／WED 設定變更。網路變更交由 rpcd 的私人 UCI 工作階段、原生備份、config.change 及限時回滾處理，隔離 LuCI 未套用的草稿。確認窗口為 120 秒，使用單調時間計數。取消與逾時用原交易還原；瀏覽器斷線時仍由 rpcd 計時。回滾後以原 UCI 檔案摘要比對，並留短暫的服務重載緩衝。保留前驗證落盤、netifd 管理介面與上行狀態；路由模式需確認 fw4 存在。有無法驗證的差異須產生明確狀態。
+3. 明確區分等待連線、待確認、已確認、已復原、忙碌、過期和復原無法驗證。僅擁有寫入權限的已登入使用者持有效確認碼才可操作該筆交易。憑證、確認碼與私人工作階段 ID 必須限制在相應的回應、記憶體或 root 專屬狀態。不可透過管理位址任意導向。
+4. 先以一般 LuCI／rpcd 途徑驗證外部並行寫入。直接用 root CLI 繞過 rpcd、rpcd／裝置重啟、意外電源中斷、客製事件觸發腳本，各自列為隔離環境驗證項。若目標韌體無法提供可驗證的復原能力，該韌體需限制為唯讀或待驗收，不能把預覽當成上線許可。[OpenWrt rpcd UCI apply／confirm／rollback](https://github.com/openwrt/rpcd/blob/master/uci.c)
+
+## 測試矩陣與驗收
+
+| 測試組 | 驗收 |
+| --- | --- |
+| LuCI／權限／輸入 | 路徑、讀寫與未授權分開測；清除、暫存、重新整理、驗證、確認／復原及重連流程；網段重疊、保留位址、不連續遮罩、憑證缺漏或含特殊字元由後端驗證。狀態與錯誤無憑證。 |
+| 瀏覽器 | 以與正式頁面相同的畫面程式預覽，資料與套用操作由模擬層提供。測明暗、繁中、桌機／手機、鍵盤、PPE/SoC 入口及 strict CSP。 |
+| 常見模式 | DHCP↔PPPoE、DHCP／PPPoE→AP 靜態或 DHCP 取址、AP→DHCP／PPPoE，驗證實際寫入與重返原 bridge、DHCP、IPv6 設定。 |
+| 拓撲 | 自訂 WAN、bridge 與 section 名稱、PPPoE 底層、WAN6 靜態／動態、VLAN、guest、multi-WAN、非 DSA／不明映射。變更須保留不相干的原始資料；防護案例需零寫入。 |
+| 失敗與並行 | 預檢後設定漂移、同時套用、WAN 掉線、管理位址變更、逾時、reload 失敗、回滾後原值、未授權的確認碼、PPE/WED 競態、rpcd／裝置重啟。 |
+| 回歸與封裝 | 執行現有前端、後端及封裝／PO／jsmin 閘門，新增目標模式與交易測試。整合驗收須另覆蓋相容 OpenWrt／ImmortalWrt（有／無 Carbon）及 MT7981／MT7986／MT7987／MT7988 的管理與加速行為。未跑項目在結果中逐項標示。 |
+
+交付以規格、獨立分支或可匯入的 Git 變更、測試記錄、可開啟的離線互動預覽為準。實機與預設分支均在本次審查範圍之外。

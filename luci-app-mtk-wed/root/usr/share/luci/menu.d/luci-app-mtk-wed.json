@@ -9,5 +9,16 @@
 		"depends": {
 			"acl": [ "luci-app-mtk-wed" ]
 		}
+	},
+	"admin/network/mtk_netmode": {
+		"title": "Network Mode",
+		"order": 15,
+		"action": {
+			"type": "view",
+			"path": "mtk_wed/netmode"
+		},
+		"depends": {
+			"acl": [ "luci-app-mtk-netmode" ]
+		}
 	}
 }

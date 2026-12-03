@@ -30,6 +30,7 @@ jobs:
           # mkdir -m 0700 applies to the private state directory, not its ancestors.
           shellcheck -s sh -S warning -e SC1008,SC2034,SC2154,SC3013,SC3043,SC1007,SC2174 luci-app-mtk-wed/root/usr/libexec/rpcd/luci.mtk_wed
           shellcheck -s sh -S warning -e SC1008,SC2034,SC2154,SC3013,SC3043 luci-app-mtk-wed/root/etc/init.d/mtk-wed tests/test_backend.sh
+          shellcheck -s sh -S warning luci-app-mtk-wed/root/usr/libexec/rpcd/luci.mtk_netmode
 
       - name: Backend Regression Suite (dash)
         run: dash tests/test_backend.sh
@@ -42,6 +43,7 @@ jobs:
           node --check luci-app-mtk-wed/htdocs/luci-static/resources/view/mtk_wed/ds-tokens.js &&
           node --check luci-app-mtk-wed/htdocs/luci-static/resources/view/mtk_wed/ui.js &&
           node --check luci-app-mtk-wed/htdocs/luci-static/resources/view/mtk_wed/status.js &&
+          node --check luci-app-mtk-wed/htdocs/luci-static/resources/view/mtk_wed/netmode.js &&
           node --test tests/test_frontend.mjs
 
       - name: Packaging, i18n, po2lmo & jsmin Gate

@@ -1232,6 +1232,20 @@ assert_not_contains "WED post-save clears saving flag" "$ST_SETTLED" '"saving":'
 # SECTION 4: Flow Offload (Live MTKW_TEST_RPCD=1 Transaction + Offline CAS + 9-State)
 # ==============================================================================
 
+# Netmode shares the setter lock and leaves a monotonic guard across requests.
+D="$WORK/t_netmode_guard"; mk_root "$D"
+mkdir -p "$D/var/run/mtk-wed"
+printf '120\n' > "$D/var/run/mtk-wed/netmode.until"
+: > "$D/ubus.log"
+OUT=$(printf '{"enabled":1}\n' | MTKW_ROOT="$D" MTKW_TEST_RPCD=1 MOCK_UBUS_LOG="$D/ubus.log" "$SH_BIN" "$RPCD" call setFlowOffload)
+assert_eq "Netmode pending blocks the PPE flow-offload setter" "$OUT" '{"error":"network mode change is awaiting confirmation"}'
+assert_not_contains "Netmode pending prevents a competing UCI apply" "$(cat "$D/ubus.log")" "uci.apply"
+OUT=$(printf '{"enabled":1}\n' | MTKW_ROOT="$D" "$SH_BIN" "$RPCD" call setWedEnable)
+assert_eq "Netmode pending blocks the WED setter" "$OUT" '{"error":"network mode change is awaiting confirmation"}'
+printf '99\n' > "$D/var/run/mtk-wed/netmode.until"
+OUT=$(printf '{"enabled":1}\n' | MTKW_ROOT="$D" MTKW_TEST_RPCD=1 MOCK_FW_TRIGGER=1 "$SH_BIN" "$RPCD" call setFlowOffload)
+assert_eq "Expired Netmode guard releases the PPE setter" "$OUT" '{"result":"ok","enabled":1}'
+
 # 4a. Live rpcd/uci transaction with procd trigger=1
 D="$WORK/t_flow_rpcd_t1"; mk_root "$D"
 : > "$D/ubus.log"

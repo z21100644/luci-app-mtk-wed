@@ -1800,7 +1800,7 @@ SETTINGS_LOCK_WAIT=10
 # the commit, so two pages saving at once cannot leave the applied settings
 # from one request and the saved ones from the other. The lock is on fd 4.
 locked() {
-	local i=0 rc
+	local i=0 rc netmode_until
 	{
 		while :; do
 			flock -n 4 && break
@@ -1810,6 +1810,17 @@ locked() {
 			i=$((i + 1))
 			sleep 1
 		done
+		if [ -f "$STATE/netmode.until" ]; then
+			read -r netmode_until < "$STATE/netmode.until"
+			case "$netmode_until" in
+				''|*[!0-9]*)
+					printf '{"error":"network mode change is awaiting confirmation"}'; return 0 ;;
+				*)
+					if ! clock_now || [ "$NOW" -lt "$netmode_until" ]; then
+						printf '{"error":"network mode change is awaiting confirmation"}'; return 0
+					fi ;;
+			esac
+		fi
 		"$@"
 		return 0
 	} 4> "$STATE/settings.lock" || printf '{"error":"cannot lock the settings"}'
