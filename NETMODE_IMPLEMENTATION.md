@@ -79,4 +79,17 @@ Carbon 原有首頁會對 VM 中未安裝的 `nlbwmon` 發出查詢警告，Netm
 
 回歸測試通過 ShellCheck、dash（116 項）、OpenWrt BusyBox ash（112 項）、前端（16 項）、封裝／strict CSP／翻譯（40 項）及 Netmode（59 項斷言）。GitHub Actions 新增 Netmode 閘門，涵蓋 AP 防護失敗、原生交易遺失、外部 UCI 變更及 fw4 硬體 offload 狀態。WED 自動復原測試確認互鎖期間維持設定檔與復原記錄，交易結束後可繼續復原。
 
-ImmortalWrt、MediaTek PPE／WED 實機行為、整機重新開機及斷電復原仍列為待驗項目。開機識別改變與 UCI 復原已有模擬測試。
+### 整機重啟與模擬斷電重驗
+
+2026-12-04（Asia/Taipei）。以 Draft PR #3 提交 `8388c07` 的套件，在同版本的隔離 OpenWrt 24.10.7 x86/64 QEMU VM 磁碟副本上重驗。兩次均從 DHCP 路由切換到 AP 並維持待確認，確認 AP 已取得上游 DHCP 租約後再觸發故障。
+
+| 情境 | 實測結果 |
+| --- | --- |
+| 正常整機重啟 | 剩餘 112 秒時從 OpenWrt 執行 `reboot`。QEMU 程序維持原 PID，來賓 boot ID 改變。自觸發到完成驗證約 **38.65 秒**。 |
+| 模擬突然斷電 | 剩餘 113 秒時以 `SIGKILL` 終止 QEMU，來賓未執行關機程序。以同一個虛擬磁碟重新啟動後，核心記錄 ext4 完成日誌復原，來賓 boot ID 改變。自觸發到完成驗證約 **29.95 秒**。 |
+
+兩次開機初期均讀到舊 boot ID 的待確認記錄與 AP 候選設定。PPE flow offload 和 WED 設定請求均被互鎖擋下。透過 `getStatus` 查詢合成的 WED 復原試件時回報 `saving: true`，試件的原始備份與待復原內容保持完整。
+
+procd 監控自行完成 Netmode 回滾。兩次的 `network`、`dhcp`、`firewall` 檔案 SHA-256 都等於切換前，LAN 回到 `192.168.1.1`，WAN 重新取得 DHCP 租約，`eth1` 已退出 LAN bridge。fw4 的 LAN／WAN zone、IPv4 NAT 及軟體 flowtable `ft` 也已恢復，AP 防護與待確認記錄清除，Netmode 回報 `rolled_back`。此時 PPE／WED 設定請求已可進入輸入驗證，接續的 `getStatus` 也能完成 WED 試件的復原並清除記錄。
+
+x86/64 VM 覆蓋軟體 flow offload、PPE／WED 共用互鎖與 WED 復原流程。ImmortalWrt、MediaTek 硬體加速及實機斷電仍列為待驗項目。
